@@ -101,7 +101,7 @@ public static class GptWidgetNative {
   public static string Title(IntPtr h){var b=new StringBuilder(256);GetWindowText(h,b,256);return b.ToString();}
 }
 public static class GptWidgetMemory {
-  static long nextCheck, lastLiveBytes;
+  static long nextCheck, cooldownUntil, lastLiveBytes;
   public static int Collections {get;private set;}
   public static long BeforeBytes {get;private set;}
   public static long AfterBytes {get;private set;}
@@ -112,6 +112,8 @@ public static class GptWidgetMemory {
       const long MiB=1024*1024;
       long current=process.PrivateMemorySize64;
       if(current<176*MiB)return;
+      // Leave 48 MiB before the watchdog stop, but don't repeatedly collect a flat heap.
+      if(now<cooldownUntil && (current<272*MiB || current-AfterBytes<12*MiB))return;
       // Under moderate pressure collect only after substantial managed growth.
       // Keep the original high-pressure fallback even with a small managed heap.
       if(current<256*MiB && GC.GetTotalMemory(false)<Math.Max(48*MiB,lastLiveBytes+24*MiB))return;
@@ -122,7 +124,7 @@ public static class GptWidgetMemory {
       GC.Collect(2,GCCollectionMode.Forced,true);
       lastLiveBytes=GC.GetTotalMemory(false);
       process.Refresh();AfterBytes=process.PrivateMemorySize64;
-      Collections++;nextCheck=now+60000;
+      Collections++;cooldownUntil=now+60000;
     }
   }
 }

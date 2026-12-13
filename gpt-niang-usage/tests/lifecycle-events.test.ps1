@@ -60,4 +60,14 @@ if([GptWidgetMemory]::Collections-ne 1){throw 'Memory reclamation cooldown was i
 $high=[PressureFixture]::Allocate(280)
 [GptWidgetMemory]::Check(66001)
 if([GptWidgetMemory]::Collections-ne 2 -or $high.IsAlive){throw 'High-pressure fallback failed after cooldown.'}
-'PASS: moderate pressure and managed growth reclaim garbage; high pressure retains fallback; cooldown is bounded.'
+$moderate=[PressureFixture]::Allocate(210)
+[GptWidgetMemory]::Check(72000)
+if([GptWidgetMemory]::Collections-ne 2){throw 'Moderate pressure bypassed the one-minute cooldown.'}
+# Release the previous fixture before sizing the next allocation against private bytes.
+[GC]::Collect()
+$surge=[PressureFixture]::Allocate(290)
+[GptWidgetMemory]::Check(73000)
+if([GptWidgetMemory]::Collections-ne 2){throw 'A burst bypassed the five-second check interval.'}
+[GptWidgetMemory]::Check(77000)
+if([GptWidgetMemory]::Collections-ne 3 -or $surge.IsAlive){throw 'Rapid regrowth was ignored during cooldown.'}
+'PASS: normal cooldown, bounded checks, and early reclamation after rapid regrowth.'
