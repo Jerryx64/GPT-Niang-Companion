@@ -772,7 +772,10 @@ function Ensure-QuotaWorker([long]$now){
   $script:lastWorkerStart=$now
   $script:workerUnhealthySince=$null
   $workerArgs=@(('"'+(Join-Path $script:appDir 'runtime\watch.mjs')+'"'),('"'+$script:configPath+'"'),[string]$PID)
-  try{$script:worker=Start-Process -FilePath $script:config.nodePath -ArgumentList $workerArgs -WindowStyle Hidden -PassThru}
+  # A hidden console still allocates a console host inside the shared memory limit.
+  $info=[Diagnostics.ProcessStartInfo]::new($script:config.nodePath,($workerArgs -join ' '))
+  $info.UseShellExecute=$false;$info.CreateNoWindow=$true
+  try{$script:worker=[Diagnostics.Process]::Start($info)}
   catch{$script:workerFailure=$_.Exception.Message;[IO.File]::WriteAllText((Join-Path $script:dataDir 'worker-error.txt'),$script:workerFailure,[Text.UTF8Encoding]::new($false))}
 }
 function Stop-WidgetRuntime {

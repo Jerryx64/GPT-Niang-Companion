@@ -110,7 +110,8 @@ test('missing Codex executable returns a bounded actionable failure',async()=>{
 });
 test('account read protocol error clears a snapshot whose account cannot be verified',async()=>{
   const calls=[];
-  const spawnProcess=()=>{
+  const spawnProcess=(_cli,args)=>{
+    assert.deepEqual(args,['app-server','--stdio','--disable','plugins']);
     const proc=new EventEmitter();
     proc.stdin=new PassThrough();proc.stdout=new PassThrough();proc.stderr=new PassThrough();
     proc.kill=()=>{};

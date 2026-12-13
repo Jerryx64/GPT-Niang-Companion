@@ -68,6 +68,7 @@ setInterval(heartbeat,100);
 
   Ensure-QuotaWorker ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
   if(!$script:worker){throw 'The dummy quota worker was not launched.'}
+  Assert-Lifecycle ($script:worker.StartInfo.CreateNoWindow -and !$script:worker.StartInfo.UseShellExecute) 'Quota worker requested a separate console.'
   $firstPid=$script:worker.Id
   $health=Wait-TestWorker $firstPid
   Assert-Lifecycle ($health.parentPid-eq $PID) 'The parent PID was not passed to the worker.'

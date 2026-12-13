@@ -116,7 +116,8 @@ export function readUsage(cli, {timeoutMs=18000,spawnProcess=spawn,onAccount=()=
       resolve(data);
     };
     const timer=setTimeout(()=>finish(failure('查询超时，稍后重试')),timeoutMs);
-    try{proc=spawnProcess(cli,['app-server','--stdio'],{windowsHide:true,stdio:['pipe','pipe','pipe']});}
+    // Quota reads need no plugin marketplace sync or its Git subprocesses.
+    try{proc=spawnProcess(cli,['app-server','--stdio','--disable','plugins'],{windowsHide:true,stdio:['pipe','pipe','pipe']});}
     catch{finish(failure('Codex 额度服务暂不可用'));return;}
     process.once('exit',stopChild);
     proc.stderr.on('data',()=>{}).on('error',()=>{});
