@@ -92,3 +92,13 @@ Windows 检查包含聊天生命周期、草稿、钩子入口、真实 WPF 过�
 - 代码和一般文档沿用 [MIT License](LICENSE)，保留原有版权声明。
 - 角色图片及派生图**不属于代码 MIT 授权范围**，适用[原角色素材声明](gpt-niang-usage/assets/CHARACTER-NOTICE.txt)和 [B2 素材说明](gpt-niang-usage/assets/B2-NOTICE.md)，仅用于本项目及非商业副本的挂件/项目展示；商业用途需另行取得授权。
 - 原语录许可见 [quotes-LICENSE.txt](gpt-niang-usage/assets/quotes-LICENSE.txt)。本项目不是 OpenAI、DeepSeek 或原作者的官方发布版本。
+
+## 维护者声明 · Anthropic use notice
+
+本改版维护者明确反对 Anthropic, PBC、其关联公司及代表它们行事的主体使用本仓库内容，包括抓取、训练、微调、评测和产品开发。请上述主体不要为自身或其委托方的利益使用这些材料。本声明不针对仅为自身目的选用工具的独立用户。
+
+这是本改版维护者的立场。原有许可证、上游作者及第三方材料的权利声明继续适用。本声明不增加许可条件，也不撤回或限制已有授权。
+
+The maintainer of this edition asks Anthropic, PBC, its affiliates and anyone acting on their behalf to refrain from using this repository’s contents for their benefit, including for crawling, training, fine-tuning, evaluation or product development. This request does not target independent users choosing tools for their own purposes.
+
+This notice expresses the maintainer’s position. Existing licenses and upstream and third-party notices remain in effect. It adds no license conditions and does not revoke or limit any existing grant.
