@@ -46,6 +46,12 @@ try{
   Assert-Equal $script:settingsMenuUi.PeekDelay.Value 3 'Side pose delay defaults to three seconds'
   Assert-Equal $script:settingsMenuUi.PeekRight.IsChecked $true 'Side pose defaults to the right edge'
   Assert-Equal $script:settingsMenuUi.PeekLeft.IsChecked $false 'Only one side is selected'
+  Assert-Equal $script:settingsMenuUi.Idle.IsChecked $true 'Idle motion defaults on'
+  $script:settingsMenuUi.Idle.IsChecked=$false;$script:settingsMenuUi.Idle.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+  Assert-Equal $script:roleIdleEnabled $false 'Idle motion can be disabled separately'
+  Assert-Equal $script:settingsMenuUi.PeekDock.IsChecked $true 'Auto-dock defaults on'
+  $script:settingsMenuUi.PeekDock.IsChecked=$false;$script:settingsMenuUi.PeekDock.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+  Assert-Equal $script:rolePeekDock $false 'Menu can restore free dragging'
   $script:settingsMenuUi.PeekDelay.Value=8
   Assert-Equal $script:rolePeekDelaySeconds 8 'Side pose delay slider updates behavior'
   Assert-Equal $script:settingsMenuUi.PeekDelayText.Text '8 秒' 'Side pose delay label is clear'
@@ -57,9 +63,12 @@ try{
   Assert-Equal $script:rolePeekSide 'right' 'Right edge control updates pose preference'
   $script:settingsMenuUi.Peek.IsChecked=$false;$script:settingsMenuUi.Peek.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
   Assert-Equal $script:rolePeekEnabled $false 'Side pose switch updates behavior'
+  Assert-Equal $script:settingsMenuUi.PeekDock.IsEnabled $false 'Turn off side mode disables docking control'
   Assert-Equal $script:settingsMenuUi.PeekDelay.IsEnabled $false 'Disabled side pose disables its delay slider'
   Assert-Equal $script:settingsMenuUi.PeekLeft.IsEnabled $false 'Disabled side pose disables edge controls'
   $script:settingsMenuUi.Peek.IsChecked=$true;$script:settingsMenuUi.Peek.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+  Assert-Equal $script:settingsMenuUi.PeekDock.IsEnabled $true 'Side mode enables docking control'
+  Assert-Equal $script:settingsMenuUi.PeekDock.IsChecked $false 'Toggling side mode must preserve free dragging'
   Assert-Equal $script:settingsMenuUi.PeekDelay.IsEnabled $true 'Reenabled side pose enables its delay slider'
   Assert-Equal $script:settingsMenuUi.PeekDelay.Value 8 'Toggling the pose preserves its delay'
   $script:settingsMenuUi.ChatBlurDelay.Value=7
@@ -67,9 +76,12 @@ try{
   Assert-Equal $script:settingsMenuUi.ChatBlurDelayText.Text '7 秒' 'Focus delay label is clear'
   $script:settingsMenuUi.ChatIdleDelay.Value=4
   Assert-Equal $script:chatIdleDelaySeconds 4 'Completion delay slider updates behavior'
-  $script:settingsMenuUi.ChatBlur.IsChecked=$false;$script:settingsMenuUi.ChatBlur.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent));Update-WidgetSettingsMenu
+  $script:settingsMenuUi.ChatBlur.IsChecked=$false;$script:settingsMenuUi.ChatBlur.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
   Assert-Equal $script:chatCollapseOnBlur $false 'Focus collapse switch updates behavior'
   Assert-Equal $script:settingsMenuUi.ChatBlurDelay.IsEnabled $false 'Disabled collapse disables its delay slider'
+  $script:settingsMenuUi.ChatTaskOnly.IsChecked=$false;$script:settingsMenuUi.ChatTaskOnly.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+  Assert-Equal $script:settingsMenuUi.ChatIdleDelay.IsEnabled $false 'Manual mode immediately disables idle delay'
+  Assert-Equal $script:settingsMenuUi.Refresh.StaysOpenOnClick $true 'Refresh feedback must remain visible'
   Assert-Equal $script:settingsMenuUi.UpdateVersion.Header '当前版本：1.3.2' 'Update menu shows actual version'
   Assert-Equal $script:settingsMenuUi.AutoUpdate.IsChecked $true 'Automatic updates are on initially'
   $script:settingsMenuUi.AutoUpdate.IsChecked=$false

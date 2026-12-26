@@ -53,7 +53,7 @@ $script:chatTaskOnly=$false;Assert-Mode hidden 31000
 $script:chatState.mode='expanded';$script:chatState.manual=$true;$script:chatState.focus=11;$script:chatHasTasks=$false
 Assert-Mode expanded 100000 33 $true $false
 $script:chatCollapseOnBlur=$false;Assert-Mode expanded 110000 22 $false $false
-$script:chatCollapseOnBlur=$true;$script:chatBlurDelaySeconds=0;Assert-Mode compact 110001 22 $false $false
+$script:chatCollapseOnBlur=$true;$script:chatBlurDelaySeconds=0;Assert-Mode hidden 110001 22 $false $false
 Read-WidgetChatSettings ([PSCustomObject]@{chatTaskOnly=$true;chatBlurDelaySeconds=7;chatIdleDelaySeconds=4;chatAutoCollapse=$false;chatAutoCollapseDelaySeconds=9;chatDotsMotion=$false;chatAttentionBubble=$false})
 $saved=Get-WidgetChatSettings;Initialize-WidgetChatBehavior;Read-WidgetChatSettings ($saved|ConvertTo-Json|ConvertFrom-Json)
 Assert-ChatBehavior ($script:chatTaskOnly -and $script:chatBlurDelaySeconds-eq 7 -and $script:chatIdleDelaySeconds-eq 4 -and !$script:chatAutoCollapse -and $script:chatAutoCollapseDelaySeconds-eq 9 -and !$script:chatDotsMotion -and !$script:chatAttentionBubble) 'Settings JSON roundtrip failed'
@@ -124,6 +124,9 @@ try{
       if($nativeDpi-eq 96){Assert-ChatBehavior ([Math]::Abs($script:chatPanel.Width-72)-lt 1 -and [Math]::Abs($script:chatPanel.Height-30)-lt 1) 'Normal-DPI overlay did not preserve the 72x30 DIP size'}
       Assert-ChatBehavior ([GptWidgetNative]::LastAfter-eq [IntPtr](-1) -and [GptWidgetNative]::LastFlags-eq 0x11 -and !$script:chatPanel.ShowActivated -and $null-eq $script:chatPanel.Owner) 'Chest dots must stay above the actor without activating or inheriting a Codex owner'
       Assert-ChatBehavior ($script:chatUi.ChatCompact.Background.ToString()-eq $compactBackground -and (![Windows.SystemParameters]::ClientAreaAnimation -or $script:chatUi.ChatDot1.RenderTransform.HasAnimatedProperties)) 'Overlay placement changed the compact style or stopped dot motion'
+      $button=$script:chatUi.ChatCompact;$button.ApplyTemplate()|Out-Null
+      $plate=$button.Template.FindName('Body',$button)
+      Assert-ChatBehavior ($plate.RenderTransform.Value.M11-lt 0.75 -and $button.RenderTransform.Value.IsIdentity) 'Only the visual pill should shrink, never its click area'
       $dotCanvas=$script:chatUi.ChatDot1.Parent
       Assert-ChatBehavior ($dotCanvas.Parent-is [Windows.Controls.Viewbox] -and $dotCanvas.Parent.Stretch-eq 'Uniform' -and $dotCanvas.Parent.StretchDirection-eq 'DownOnly') 'Compact dots need a Viewbox when physical avatar width caps their DIP width'
       foreach($adjacentMode in @('status','expanded')){
@@ -154,6 +157,12 @@ try{
   Assert-ChatBehavior ($script:chatClicks-eq 2) 'Status and dots must open chat on click'
   $script:chatHasTasks=$false;Hide-WidgetChatPanel
   Assert-ChatBehavior (!$script:chatPanel.IsVisible -and !$script:chatUi.ChatDot1.RenderTransform.HasAnimatedProperties) 'Last-task hide did not hide/stop indicator'
+  $script:ui.MenuButton=[Windows.Controls.Button]::new()
+  $script:ui.MenuButton.IsHitTestVisible=$false
+  $script:widgetHovered=$true;Update-WidgetChatButtonVisibility
+  Assert-ChatBehavior ($script:ui.ChatButton.Visibility-eq 'Visible') 'Hover must expose chat even if settings are hidden'
+  $script:widgetHovered=$false;Update-WidgetChatButtonVisibility
+  Assert-ChatBehavior ($script:ui.ChatButton.Visibility-eq 'Collapsed') 'Idle chat entry stayed visible after hover'
   $script:chatTaskOnly=$false;Update-WidgetChatButtonVisibility
   Assert-ChatBehavior ($script:ui.ChatButton.Visibility-eq 'Visible') 'Manual mode lost original chat entry'
   if($PreviewDirectory){

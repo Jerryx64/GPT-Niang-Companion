@@ -84,7 +84,7 @@ function Test-WidgetColorActive([string]$Text){
 }
 function Restore-WidgetOriginalColors([switch]$KeepAnimation) {
   foreach($binding in $script:widgetColors.original){$binding.element.($binding.property)=$binding.value}
-  foreach($row in (Get-QuotaRows)){
+  foreach($row in $script:quotaRows){
     $q=$row.window
     $expired=$q -and $q.resetsAt -and [double]$q.resetsAt-le [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $ink=if(!$q -or $expired){'#95889F'}elseif([double]$q.used-ge 90){'#B74839'}elseif([double]$q.used-ge 75){'#A06C1C'}else{'#745A98'}
@@ -191,6 +191,10 @@ function Initialize-WidgetColors {
   [Windows.Controls.Canvas]::SetLeft($tint,[Windows.Controls.Canvas]::GetLeft($script:ui.Girl))
   [Windows.Controls.Canvas]::SetTop($tint,[Windows.Controls.Canvas]::GetTop($script:ui.Girl))
   $root.Children.Insert($root.Children.IndexOf($script:ui.Girl)+1,$tint)
+  foreach($layer in @($halo,$tint)){
+    $layer.RenderTransform=$script:ui.Girl.RenderTransform
+    $layer.RenderTransformOrigin=$script:ui.Girl.RenderTransformOrigin
+  }
   $script:widgetColors.halo=$halo;$script:widgetColors.tint=$tint
   $script:window.Add_IsVisibleChanged({
     if($script:widgetColors){Update-WidgetColorScene}
@@ -217,7 +221,7 @@ function Update-WidgetColorScene {
   foreach($name in @('BubbleShape','Tail','TailNear')){$script:ui[$name].Stroke=$accent;$script:ui[$name].Fill=$surface}
   foreach($name in @('Header','QuoteText','Refresh','MenuButton')){$script:ui[$name].Foreground=$ink}
   $script:ui.MenuButton.Background=$surface
-  foreach($row in (Get-QuotaRows)){
+  foreach($row in $script:quotaRows){
     $q=$row.window
     $expired=$q -and $q.resetsAt -and [double]$q.resetsAt-le [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     # Preserve existing orange/red quota warnings and unavailable values.

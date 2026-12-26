@@ -180,8 +180,8 @@ function Initialize-WidgetSettingsMenu {
   $script:settingsMenuUi.Bubble=Add-SettingsAction '查看额度' {if(!$script:collapsed -and $script:bubbleMode-eq 'quota'){Hide-Quota}else{Show-Quota}} -ReturnItem
   Add-SettingsAction '聊天与运行情况' {Open-WidgetChatPanel}
   $script:settingsMenuUi.ChatBehavior=Add-SettingsSubmenu '聊天显示与收起' {
-    $script:settingsMenuUi.ChatTaskOnly=Add-SettingsAction '有任务时自动出现' {param($sender,$event)$script:chatTaskOnly=$sender.IsChecked;Save-Settings;Update-WidgetChats;Tick-WidgetChatBehavior} -Description '无任务自动隐藏；关闭后手动打开' -Checkable -ReturnItem
-    $script:settingsMenuUi.ChatBlur=Add-SettingsAction '焦点变化后收成小点' {param($sender,$event)$script:chatCollapseOnBlur=$sender.IsChecked;Save-Settings;Tick-WidgetChatBehavior} -Description '点击小点可重新展开，输入草稿会保留' -Checkable -ReturnItem
+    $script:settingsMenuUi.ChatTaskOnly=Add-SettingsAction '有任务时自动出现' {param($sender,$event)$script:chatTaskOnly=$sender.IsChecked;Save-Settings;Update-WidgetSettingsMenu;Tick-WidgetChatBehavior} -Description '无任务自动隐藏，关闭后手动打开' -Checkable -ReturnItem
+    $script:settingsMenuUi.ChatBlur=Add-SettingsAction '焦点变化后收起面板' {param($sender,$event)$script:chatCollapseOnBlur=$sender.IsChecked;Save-Settings;Update-WidgetSettingsMenu;Tick-WidgetChatBehavior} -Description '重新展开时保留未发送的草稿' -Checkable -ReturnItem
     $script:settingsMenuUi.ChatAutoCollapse=Add-SettingsAction '无操作时收成小点' {param($sender,$event)$script:chatAutoCollapse=$sender.IsChecked;Save-Settings;Update-WidgetSettingsMenu;Tick-WidgetChatBehavior} -Description '先显示任务状态，未点击则延时收起' -Checkable -ReturnItem
     $script:settingsMenuUi.ChatMotion=Add-SettingsAction '三个小点轮动' {param($sender,$event)$script:chatDotsMotion=$sender.IsChecked;Set-WidgetChatDotAnimation;Save-Settings} -Checkable -ReturnItem
     $script:settingsMenuUi.ChatAttention=Add-SettingsAction '需要操作时显示气泡' {param($sender,$event)$script:chatAttentionBubble=$sender.IsChecked;Save-Settings} -Description '等老大授权、回答问题或处理异常' -Checkable -ReturnItem
@@ -200,7 +200,7 @@ function Initialize-WidgetSettingsMenu {
     Add-SettingsPanel $idle.Panel
   } -ReturnItem
   $script:settingsMenuUi.Quote=Add-SettingsAction '换一句台词' {if($script:collapsed){Show-Quota};Switch-Scene 'quote'} -ReturnItem
-  Add-SettingsAction '刷新额度' {Request-Refresh -RetryWorker}
+  $script:settingsMenuUi.Refresh=Add-SettingsAction '刷新额度' {Invoke-WidgetRefresh} -StayOpen -ReturnItem
   Add-SettingsAction '编辑我的语录' {Open-QuoteEditor}
   Add-SettingsDivider
   $script:settingsMenuUi.Display=Add-SettingsSubmenu '显示与位置' {
@@ -211,8 +211,10 @@ function Initialize-WidgetSettingsMenu {
   $script:settingsMenuUi.TopmostDivider=Add-SettingsDivider -ReturnItem
   $script:settingsMenuUi.Topmost=Add-SettingsAction '始终置顶' {param($sender,$event)if($script:followHost){Update-WidgetSettingsMenu;return};$script:desktopTopmost=[bool]$sender.IsChecked;Save-Settings;Tick-Widget} -Checkable -ReturnItem
   Add-SettingsDivider
-  $script:settingsMenuUi.Peek=Add-SettingsAction '切换应用时侧边探头' {param($sender,$event)$script:rolePeekEnabled=$sender.IsChecked;Save-Settings;Update-WidgetSettingsMenu;Tick-Widget} -Description 'Codex 中显示完整形象，其他应用旁显示 140 px 探头' -Checkable -ReturnItem
-  $script:settingsMenuUi.PeekTransition=Add-SettingsAction '形态切换动画' {param($sender,$event)$script:roleTransitionEnabled=$sender.IsChecked;Save-Settings} -Description '等待时保留原形象，再滑动淡化为探头' -Checkable -ReturnItem
+  $script:settingsMenuUi.Peek=Add-SettingsAction '切换应用时侧边探头' {param($sender,$event)$script:rolePeekEnabled=$sender.IsChecked;Save-Settings;Update-WidgetSettingsMenu;Tick-Widget} -Description '切出 ChatGPT 或 Codex 后缩小为 140 像素' -Checkable -ReturnItem
+  $script:settingsMenuUi.PeekDock=Add-SettingsAction '缩小后自动贴边' {param($sender,$event)$script:rolePeekDock=$sender.IsChecked;Save-Settings;Update-WidgetSettingsMenu;Tick-Widget} -Description '与大角色保持同一高度，拖动可换边' -Checkable -ReturnItem
+  $script:settingsMenuUi.PeekTransition=Add-SettingsAction '形态切换动画' {param($sender,$event)$script:roleTransitionEnabled=$sender.IsChecked;Save-Settings;Tick-Widget} -Description '离开时缩小，回来时沿原路展开' -Checkable -ReturnItem
+  $script:settingsMenuUi.Idle=Add-SettingsAction '角色待机动作' {param($sender,$event)$script:roleIdleEnabled=$sender.IsChecked;Save-Settings;Tick-Widget} -Description '轻轻呼吸、眨眼和歪头，跟随系统动画设置' -Checkable -ReturnItem
   $peekDelay=New-SettingsSlider '切换应用后的等待时间' 0 60 1
   $script:settingsMenuUi.PeekDelay=$peekDelay.Slider;$script:settingsMenuUi.PeekDelayText=$peekDelay.Value;$peekDelay.Slider.Value=$script:rolePeekDelaySeconds
   $peekDelay.Slider.Add_ValueChanged({param($sender,$event)if($script:settingsMenuSync){return};$script:rolePeekDelaySeconds=[Math]::Round($sender.Value);$script:settingsMenuUi.PeekDelayText.Text=$script:rolePeekDelaySeconds.ToString()+' 秒';Save-Settings;Tick-Widget})
@@ -281,6 +283,7 @@ function Initialize-WidgetSettingsMenu {
   Add-SettingsDivider
   $exit=Add-SettingsAction '退出 GPT 娘' {Exit-WidgetForSession} -ReturnItem;$exit.Foreground=[Windows.Media.BrushConverter]::new().ConvertFromString('#A1788D')
   $script:context.Add_Opened({
+    $script:settingsMenuUi.Refresh.Header=if($script:refreshRequestedAt){'正在刷新…'}else{'刷新额度'}
     $script:menuClickPoint=[GptNiangMenuPointer]::Cursor()
     Update-WidgetSettingsMenu;Set-WidgetMenuBounds;Position-WidgetMenuToHost
     [GptNiangMenuPointer]::Start();Update-WidgetMenuPointerTargets;$script:menuPointerTimer.Start()
@@ -298,7 +301,8 @@ function Add-SettingsSection([string]$Label,[switch]$Divider){if($Divider){Add-S
 function Add-SettingsAction{
   param([string]$Label,[scriptblock]$Action,[string]$Description,[switch]$Checkable,[switch]$StayOpen,[switch]$ReturnItem)
   $item=New-Object Windows.Controls.MenuItem;$item.Style=$script:settingsMenuResources['SettingsItem'];$item.IsCheckable=[bool]$Checkable;$item.StaysOpenOnClick=([bool]$StayOpen -or [bool]$Checkable)
-  if($Description){$p=New-Object Windows.Controls.StackPanel;$main=New-SettingsText $Label 14.5 '#443552';$detail=New-SettingsText $Description 11.5 '#A08EAD';$detail.Margin=[Windows.Thickness]::new(0,3,0,0);$p.Children.Add($main)|Out-Null;$p.Children.Add($detail)|Out-Null;$item.Header=$p}else{$item.Header=$Label}
+  [Windows.Automation.AutomationProperties]::SetName($item,$Label)
+  if($Description){$p=New-Object Windows.Controls.StackPanel;$main=New-SettingsText $Label 14.5 '#443552';$detail=New-SettingsText $Description 12 '#746185';$detail.TextWrapping='Wrap';$detail.Margin=[Windows.Thickness]::new(0,3,0,0);$p.Children.Add($main)|Out-Null;$p.Children.Add($detail)|Out-Null;$item.Header=$p}else{$item.Header=$Label}
   $item.Add_Click($Action);$script:settingsMenuTarget.Items.Add($item)|Out-Null;if($ReturnItem){return $item}
 }
 function Add-SettingsSubmenu {
@@ -315,6 +319,7 @@ function New-SettingsSlider([string]$Label,[double]$Minimum,[double]$Maximum,[do
   $row=New-Object Windows.Controls.Grid;$row.ColumnDefinitions.Add((New-Object Windows.Controls.ColumnDefinition))|Out-Null;$right=New-Object Windows.Controls.ColumnDefinition;$right.Width=[Windows.GridLength]::Auto;$row.ColumnDefinitions.Add($right)|Out-Null
   $caption=New-SettingsText $Label 12 '#927AAB';$value=New-SettingsText '' 12 '#8764A9';$value.FontWeight=[Windows.FontWeights]::SemiBold;[Windows.Controls.Grid]::SetColumn($value,1);$row.Children.Add($caption)|Out-Null;$row.Children.Add($value)|Out-Null
   $slider=New-Object Windows.Controls.Slider;$slider.Minimum=$Minimum;$slider.Maximum=$Maximum;$slider.TickFrequency=$Step;$slider.SmallChange=$Step;$slider.LargeChange=$Step;$slider.IsSnapToTickEnabled=$true;$slider.Style=$script:settingsMenuResources['SettingsSlider'];$slider.Margin=[Windows.Thickness]::new(0,2,0,0)
+  [Windows.Automation.AutomationProperties]::SetName($slider,$Label)
   $panel.Children.Add($row)|Out-Null;$panel.Children.Add($slider)|Out-Null;return @{Panel=$panel;Slider=$slider;Value=$value}
 }
 function Update-WidgetSizePresets{
@@ -334,7 +339,9 @@ function Update-WidgetSettingsMenu{
     $script:settingsMenuUi.Bubble.Header=if(!$script:collapsed -and $script:bubbleMode-eq 'quota'){'收起额度气泡'}else{'查看额度'}
     $script:settingsMenuUi.Follow.IsChecked=$script:followHost;$script:settingsMenuUi.Desktop.IsChecked=!$script:followHost
     $script:settingsMenuUi.Peek.IsChecked=$script:rolePeekEnabled;$script:settingsMenuUi.PeekDelay.Value=$script:rolePeekDelaySeconds;$script:settingsMenuUi.PeekDelayText.Text=$script:rolePeekDelaySeconds.ToString()+' 秒';$script:settingsMenuUi.PeekDelay.IsEnabled=$script:rolePeekEnabled
+    $script:settingsMenuUi.PeekDock.IsChecked=$script:rolePeekDock;$script:settingsMenuUi.PeekDock.IsEnabled=$script:rolePeekEnabled
     $script:settingsMenuUi.PeekTransition.IsChecked=$script:roleTransitionEnabled;$script:settingsMenuUi.PeekTransition.IsEnabled=$script:rolePeekEnabled
+    $script:settingsMenuUi.Idle.IsChecked=$script:roleIdleEnabled
     $script:settingsMenuUi.PeekRight.IsChecked=$script:rolePeekSide-eq 'right';$script:settingsMenuUi.PeekLeft.IsChecked=$script:rolePeekSide-eq 'left'
     $script:settingsMenuUi.PeekRight.IsEnabled=$script:rolePeekEnabled;$script:settingsMenuUi.PeekLeft.IsEnabled=$script:rolePeekEnabled
     $script:settingsMenuUi.Topmost.IsChecked=$script:desktopTopmost;$script:settingsMenuUi.Topmost.IsEnabled=!$script:followHost

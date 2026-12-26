@@ -5,6 +5,26 @@
         ShowInTaskbar="False" ShowActivated="False" Topmost="False"
         FontFamily="Microsoft YaHei UI" UseLayoutRounding="True">
   <Window.Resources>
+    <!-- The two windows share the same named transforms and timing, with different hand-drawn lids. -->
+    <Storyboard x:Key="RoleIdle" RepeatBehavior="Forever" Duration="0:0:14.4" Timeline.DesiredFrameRate="24">
+      <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Breathe" Storyboard.TargetProperty="ScaleY" Duration="0:0:4.8" RepeatBehavior="Forever">
+        <SplineDoubleKeyFrame KeyTime="0:0:1.95" Value="0.989" KeySpline="0.42,0 0.58,1"/>
+        <SplineDoubleKeyFrame KeyTime="0:0:4.8" Value="1" KeySpline="0.42,0 0.58,1"/>
+      </DoubleAnimationUsingKeyFrames>
+      <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Lean" Storyboard.TargetProperty="Angle">
+        <DiscreteDoubleKeyFrame KeyTime="0:0:4.8" Value="0"/>
+        <SplineDoubleKeyFrame KeyTime="0:0:5.55" Value="-1.4" KeySpline="0.25,0 0.25,1"/>
+        <SplineDoubleKeyFrame KeyTime="0:0:6.8" Value="-1.1" KeySpline="0.42,0 0.58,1"/>
+        <SplineDoubleKeyFrame KeyTime="0:0:7.65" Value="0.32" KeySpline="0.42,0 0.25,1"/>
+        <SplineDoubleKeyFrame KeyTime="0:0:8.2" Value="0" KeySpline="0.42,0 0.58,1"/>
+      </DoubleAnimationUsingKeyFrames>
+      <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Blink" Storyboard.TargetProperty="Opacity">
+        <DiscreteDoubleKeyFrame KeyTime="0:0:2.35" Value="1"/><DiscreteDoubleKeyFrame KeyTime="0:0:2.48" Value="0"/>
+        <DiscreteDoubleKeyFrame KeyTime="0:0:7.18" Value="1"/><DiscreteDoubleKeyFrame KeyTime="0:0:7.29" Value="0"/>
+        <DiscreteDoubleKeyFrame KeyTime="0:0:7.47" Value="1"/><DiscreteDoubleKeyFrame KeyTime="0:0:7.56" Value="0"/>
+        <DiscreteDoubleKeyFrame KeyTime="0:0:12.62" Value="1"/><DiscreteDoubleKeyFrame KeyTime="0:0:12.75" Value="0"/>
+      </DoubleAnimationUsingKeyFrames>
+    </Storyboard>
     <Style TargetType="Button">
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="BorderThickness" Value="0"/>
@@ -13,11 +33,12 @@
       <Setter Property="Focusable" Value="False"/>
       <Setter Property="Template">
         <Setter.Value><ControlTemplate TargetType="Button">
-          <Border x:Name="ButtonBody" Background="{TemplateBinding Background}" CornerRadius="6" Padding="3,1">
+          <Border x:Name="ButtonBody" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="3,1">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ButtonBody" Property="Background" Value="#EDE7F6"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="ButtonBody" Property="Background" Value="#DDCDEF"/></Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate></Setter.Value>
       </Setter>
@@ -36,9 +57,11 @@
         <Grid.RenderTransform><ScaleTransform x:Name="TextFacingScale"/></Grid.RenderTransform>
       <StackPanel x:Name="QuotaText" VerticalAlignment="Center">
         <Grid x:Name="HeaderRow" Height="16">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="36"/></Grid.ColumnDefinitions>
           <TextBlock x:Name="Header" Grid.Column="1" Text="剩余额度" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="136" TextAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" FontSize="12" LineHeight="16" LineStackingStrategy="BlockLineHeight" FontWeight="SemiBold" Foreground="#7D6B91" IsHitTestVisible="False" ToolTip="重置时间按当前机器的本地时间显示"/>
-          <Button x:Name="Refresh" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Width="20" Height="16" Content="↻" FontSize="12" ToolTip="立即刷新额度"/>
+          <Button x:Name="Refresh" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Center" Width="24" Height="16" ToolTip="立即刷新额度" AutomationProperties.Name="刷新额度">
+            <Path Data="M 11,4 A 5,5 0 1 0 11,8 M 7,4 L 11,4 11,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.55" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+          </Button>
         </Grid>
         <StackPanel x:Name="ShortRow" Margin="0,1,0,0" IsHitTestVisible="False">
         <Grid Height="25">
@@ -75,11 +98,33 @@
       <Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform>
     </Ellipse>
     <Image x:Name="Girl" Canvas.Left="142" Canvas.Top="142" Width="208" Height="208" Stretch="UniformToFill" Cursor="Hand"
-           ToolTip="点角色看额度；点气泡看语录，再点收起；拖动调整位置；右键设置"/>
-    <Button x:Name="MenuButton" Canvas.Left="320" Canvas.Top="162" Width="24" Height="24" Content="☰"
-            FontSize="15" Opacity="0" IsHitTestVisible="False" Background="#EDE7F6" ToolTip="挂件设置"/>
+           RenderTransformOrigin="0.5,0.88" ToolTip="点角色看额度；点气泡看语录，再点收起；拖动调整位置；右键设置">
+      <Image.RenderTransform><TransformGroup><ScaleTransform x:Name="Breathe"/><RotateTransform x:Name="Lean"/></TransformGroup></Image.RenderTransform>
+    </Image>
+    <Viewbox x:Name="Blink" Canvas.Left="142" Canvas.Top="142" Width="208" Height="208" Opacity="0" IsHitTestVisible="False"
+             RenderTransformOrigin="0.5,0.88" RenderTransform="{Binding RenderTransform,ElementName=Girl}">
+      <Canvas Width="1254" Height="1254">
+        <Path Fill="#FFF1E7" Data="M351,777 Q443,715 545,713 L570,746 Q587,834 560,866 Q522,912 443,893 Q398,875 376,813 Z M696,683 Q785,658 908,675 L895,723 Q892,799 860,829 Q826,864 750,848 Q712,821 717,758 L702,733 Z"/>
+        <Path Fill="#FAF9FF" Data="M332,780 L383,752 L376,808 L341,819 Z M883,663 L918,682 L917,731 L892,719 Z"/>
+        <Path Fill="#53385C" Data="M384,747 Q371,796 409,860 Q367,826 367,786 Z M881,665 Q895,761 881,797 Q904,731 886,665 Z"/>
+        <Path Fill="#35223F" Data="M363,794 Q440,852 555,785 Q481,885 379,820 L351,820 L371,809 Z M711,756 Q813,800 895,731 L891,748 L909,744 L884,765 Q800,837 711,756 Z"/>
+      </Canvas>
+    </Viewbox>
+    <Button x:Name="MenuButton" Canvas.Left="318" Canvas.Top="160" Width="28" Height="28" Opacity="0"
+            IsHitTestVisible="False" Background="#FCFAFF" BorderBrush="#D4C6EA" BorderThickness="1" ToolTip="挂件设置" AutomationProperties.Name="挂件设置">
+      <Path Data="M 0,1 H 13 M 0,6 H 13 M 0,11 H 13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+    </Button>
     <Button x:Name="ChatButton" Canvas.Left="12" Canvas.Top="307" Width="148" Height="32"
-            Content="聊天 · 最近聊天" FontSize="13" Background="#FFFCFF" ToolTip="输入新聊天或查看运行情况"/>
+            Content="聊一聊" FontSize="12.5" Background="#FCFAFF" BorderBrush="#D4C6EA" BorderThickness="1"
+            AutomationProperties.Name="打开聊天面板" ToolTip="输入新聊天或查看运行情况">
+      <Button.ContentTemplate><DataTemplate>
+        <StackPanel Orientation="Horizontal">
+          <Path Data="M 3,1 H 12 Q 15,1 15,4 V 9 Q 15,12 12,12 H 7 L 3,15 V 12 Q 1,12 1,9 V 4 Q 1,1 3,1 Z M 5,6 H 11"
+                Stroke="#7955AB" StrokeThickness="1.5" StrokeLineJoin="Round" Margin="0,0,6,0" VerticalAlignment="Center"/>
+          <TextBlock Text="{Binding}" VerticalAlignment="Center" MaxWidth="119" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+      </DataTemplate></Button.ContentTemplate>
+    </Button>
   </Canvas>
   </Canvas>
   </Viewbox>

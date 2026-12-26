@@ -22,6 +22,13 @@ foreach($case in $cases){
   Assert-Frame $actual @{X=$case.X;Y=$case.Y;Width=140;Height=140} $case.Name
   Assert-Drag ($actual.Side-eq $case.Side) "$($case.Name) chose the wrong nearest edge"
 }
+$old=Get-WidgetPeekPlacement @{Left=0;Top=0;Right=2560;Bottom=1392} $null @{X=2380;Y=620}
+Assert-Frame $old @{X=2420;Y=620;Width=140;Height=140} 'Old free position must dock at the right edge without losing height'
+Assert-Frame (Get-WidgetPeekPlacement $left $null @{X=-1600;Y=600}) @{X=-1920;Y=600;Width=140;Height=140} 'Snap to nearest edge of the dragged monitor'
+Assert-Frame (Get-WidgetPeekPlacement $upper $null @{X=1600;Y=-30}) @{X=2420;Y=-140;Width=140;Height=140} 'Dock within the upper monitor work area'
+Assert-Frame (Get-WidgetPeekPlacement @{Left=60;Top=42;Right=1900;Bottom=1030} $null @{X=80;Y=20}) @{X=60;Y=42;Width=140;Height=140} 'Side taskbar and top inset'
+Assert-Drag ((Get-WidgetPeekPlacement $primary $null @{X=890;Y=320} left).Side-eq 'left') 'Exact center must respect the last side'
+$script:rolePeekDock=$false
 $free=Get-WidgetPeekPlacement $left $cases[0].Bounds @{X=-1600;Y=600} right
 Assert-Frame $free @{X=-1600;Y=600;Width=140;Height=140} 'A free position must not snap back to an edge'
 $clamped=Get-WidgetPeekPlacement $left $null @{X=-5000;Y=5000} right
@@ -61,6 +68,7 @@ $control=[PSCustomObject]@{Captures=0;Releases=0}
 $control|Add-Member ScriptMethod CaptureMouse {$this.Captures++;return $true}
 $control|Add-Member ScriptMethod ReleaseMouseCapture {$this.Releases++}
 try{
+  $script:rolePeekDock=$true
   $target=Get-WidgetPeekTarget
   Assert-Frame $target @{X=0;Y=220;Width=140;Height=140} 'Default target follows the large actor center'
   Assert-Drag ($script:lastAreaPoint.X-eq 190 -and $script:lastAreaPoint.Y-eq 290) 'Monitor selection must use the large visible actor center'
@@ -68,6 +76,8 @@ try{
   Assert-Frame (Get-WidgetPeekTarget) @{X=-1920;Y=720;Width=140;Height=140} 'Default projection must select the negative-coordinate monitor containing the large actor'
   $script:fullRoleBounds=@{X=100;Y=200;Width=180;Height=180;Facing=1}
   Set-WidgetPeekPosition @{X=-1600;Y=600;Width=180;Height=180}
+  Assert-Frame (Get-WidgetPeekTarget) @{X=-1920;Y=220;Width=140;Height=140} 'Docking follows the full pose height, including on a second monitor'
+  $script:rolePeekDock=$false
   Assert-Frame (Get-WidgetPeekTarget) @{X=-1580;Y=620;Width=140;Height=140} 'A dragged waiting pose must keep its center at the 140px endpoint'
   Assert-Drag ($script:rolePeekSide-eq 'left') 'Cross-monitor free placement must update facing'
   $savedSettings=Get-WidgetRoleSettings
@@ -78,6 +88,7 @@ try{
   Assert-Frame (Get-WidgetPeekTarget) @{X=-1580;Y=620;Width=140;Height=140} 'Press/mirror visual changes must not invalidate a stable native origin'
   $script:fullRoleAnchor.X=1
   Assert-Drag (Test-WidgetPeekOrigin $script:rolePeekPosition (Get-WidgetRoleOrigin)) 'One-pixel native rounding should retain the free position'
+  $script:rolePeekDock=$true
   $script:fullRoleAnchor.X=10;$savesBefore=$script:saved
   $target=Get-WidgetPeekTarget
   Assert-Drag ($null-eq $script:rolePeekPosition -and $script:saved-eq $savesBefore+1) 'Moving the large actor must clear and persist the old free-position basis'
@@ -90,6 +101,7 @@ try{
     Assert-Drag (!(Test-WidgetPeekOrigin $position $changed)) "Changing origin $name must invalidate the override"
   }
   $script:rolePeekPosition=$null
+  $script:rolePeekDock=$false
   Set-WidgetRoleFrame @{X=500;Y=400;Width=180;Height=180}
   $script:peekRenderedMode='waiting';$script:peekOriginalImage.Opacity=1;$script:peekImage.Opacity=0
   Start-WidgetPeekDrag 550 450 $control
@@ -107,7 +119,7 @@ try{
   # Pause a partially completed crossfade and resume from its actual dragged
   # frame and current opacities, rather than resetting to the old full pose.
   $script:peekRenderedMode='transition';$script:peekOriginalImage.Opacity=0.6;$script:peekImage.Opacity=0.4
-  $script:peekTransition=@{Started=[DateTime]::UtcNow;From=$script:fullRoleBounds;To=@{X=0;Y=230;Width=140;Height=140};OriginalFrom=1;PeekFrom=0}
+  $script:peekTransition=@{Clock=[Diagnostics.Stopwatch]::StartNew();Duration=300;From=$script:fullRoleBounds;To=@{X=0;Y=230;Width=140;Height=140};OriginalFrom=1;PeekFrom=0}
   $script:peekTransitionTimer=[Windows.Threading.DispatcherTimer]::new();$script:peekTransitionTimer.Start()
   Start-WidgetPeekDrag 550 450 $control
   Assert-Drag (!$script:peekTransition -and !$script:peekTransitionTimer.IsEnabled) 'Mouse-down must pause the running transition'
@@ -123,13 +135,28 @@ try{
   if([Windows.SystemParameters]::ClientAreaAnimation){
     Assert-Frame $script:peekTransition.From $moved 'Resumed animation must start at the dragged frame'
     Assert-Drag ($script:peekTransition.OriginalFrom-eq 0.6 -and $script:peekTransition.PeekFrom-eq 0.4) 'Resumed crossfade reset the current pose opacity'
-    $script:peekTransition.Started=[DateTime]::UtcNow.AddMilliseconds(-500);Tick-WidgetPeekTransition
+    Tick-WidgetPeekTransition 500
   }
   Assert-Frame (Get-WidgetPeekFrame) @{X=540;Y=435;Width=140;Height=140} 'Resumed animation must finish at the saved 140px endpoint'
   Set-WidgetPeekMode peek
   Assert-Drag (!$script:peekTransition) 'Stable dragged position must not restart transition on every tick'
   Start-WidgetPeekDrag 580 480 $control;Move-WidgetPeekDrag 590 480;Complete-WidgetPeekDrag $false
   Assert-Drag ($null-eq $script:peekDrag -and $script:chatClicks-eq 1) 'Lost capture after moving must persist and clean up without opening chat'
+  $script:rolePeekDock=$true;$script:roleState.mode='peek'
+  Start-WidgetPeekDrag 600 490 $control
+  Move-WidgetPeekDrag 1550 580
+  $dropped=Get-WidgetPeekFrame;Complete-WidgetPeekDrag
+  Assert-Drag ($script:rolePeekPosition.X-eq $dropped.X) 'Dock must not overwrite the free drop point'
+  if([Windows.SystemParameters]::ClientAreaAnimation){
+    Assert-Frame $script:peekTransition.From $dropped 'A settled drag should glide from the actual drop'
+    Tick-WidgetPeekTransition ($script:peekTransition.Duration/2)
+    $half=Get-WidgetPeekFrame
+    Assert-Drag ($half.X-gt $dropped.X -and $half.X-lt 1780 -and $half.Y-lt $dropped.Y -and $half.Y-gt 230 -and $script:peekImage.Opacity-eq 1) 'Release glide must realign with the full pose without fading'
+    Tick-WidgetPeekTransition 500
+  }
+  Assert-Frame (Get-WidgetPeekFrame) @{X=1780;Y=230;Width=140;Height=140} 'Release glides to nearest edge on the full pose centerline'
+  $script:rolePeekDock=$false
+  Assert-Frame (Get-WidgetPeekTarget) $dropped 'Turning docking off restores free placement'
   Start-WidgetPeekDrag 590 480 $control;Set-WidgetPeekMode full
   Assert-Drag ($null-eq $script:peekDrag -and $script:chatClicks-eq 1) 'Returning to full mode must cancel capture without creating a chat click'
   Assert-Drag (!$script:peekWindow.IsVisible) 'The test must never show a real overlay'

@@ -6,55 +6,156 @@
         UseLayoutRounding="True">
   <Window.Resources>
     <Style TargetType="Button">
-      <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#66507E"/>
-      <Setter Property="Background" Value="#F0EAF8"/><Setter Property="BorderThickness" Value="0"/>
-      <Setter Property="Padding" Value="10,7"/>
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#624E80"/>
+      <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Padding" Value="10,6"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-        <Border x:Name="Body" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}">
-          <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
-        </Border>
+        <Grid x:Name="HitArea">
+          <Border x:Name="Body" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}"
+                  BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" RenderTransformOrigin="0.5,0.85">
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+          </Border>
+        </Grid>
         <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Body" Property="Background" Value="#E8DDF5"/></Trigger>
-          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Body" Property="Background" Value="#E8DDF5"/></Trigger>
+          <Trigger Property="Tag" Value="SideDots">
+            <Setter TargetName="HitArea" Property="Background" Value="#01000000"/>
+            <Setter TargetName="Body" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="0.68" ScaleY="0.68"/></Setter.Value></Setter>
+            <Setter TargetName="Body" Property="CornerRadius" Value="15"/>
+          </Trigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Body" Property="Background" Value="#EFE9FB"/></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Body" Property="Background" Value="#E3D7F7"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Body" Property="BorderBrush" Value="#7250B1"/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style x:Key="InputFrame" TargetType="Border">
+      <Setter Property="CornerRadius" Value="12"/><Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="BorderBrush" Value="#DDD5EC"/><Setter Property="Background" Value="White"/>
+      <Style.Triggers>
+        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="#8865C6"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style TargetType="TextBox">
+      <Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="#382D4D"/>
+      <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="CaretBrush" Value="#7044AD"/><Setter Property="SelectionBrush" Value="#AE8BE1"/>
+    </Style>
+    <DataTemplate x:Key="ThreadRow">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+          <TextBlock Text="{Binding [title]}" FontSize="13.5" Foreground="#342946" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Text="{Binding [detail]}" FontSize="11.5" Foreground="#746A84" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+        <Border Grid.Column="1" CornerRadius="9" VerticalAlignment="Center" Background="{Binding [surface]}" Padding="8,3">
+          <StackPanel Orientation="Horizontal">
+            <Ellipse Fill="{Binding [ink]}" Width="6" Height="6" Margin="0,0,5,0"/>
+            <TextBlock Foreground="{Binding [ink]}" Text="{Binding [label]}" FontSize="11.5" FontWeight="Medium"/>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </DataTemplate>
   </Window.Resources>
   <Grid>
-  <Border x:Name="ChatExpanded" Background="#FFFCFF" BorderBrush="#D8C8E9" BorderThickness="1" CornerRadius="16" Padding="17">
+  <Border x:Name="ChatExpanded" BorderBrush="#D5C7E8" BorderThickness="1" CornerRadius="19" Padding="16,15,16,12">
+    <Border.Background>
+      <LinearGradientBrush StartPoint="0,0" EndPoint="0.25,1">
+        <GradientStop Offset="0" Color="#F1EAFF"/><GradientStop Offset="0.43" Color="#FBF9FF"/><GradientStop Offset="1" Color="#FAF8FE"/>
+      </LinearGradientBrush>
+    </Border.Background>
     <Grid>
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
-      <Grid>
-        <StackPanel><TextBlock Text="GPT 娘 · 聊天" FontSize="19" FontWeight="SemiBold" Foreground="#57416E"/>
-          <TextBlock x:Name="ChatGreeting" Text="老大，随时喊我" FontSize="11" Foreground="#9786A5" Margin="0,4,34,0" TextWrapping="Wrap"/></StackPanel>
-        <Button x:Name="CloseChatPanel" Content="×" FontSize="20" Width="30" Height="30" Padding="0" HorizontalAlignment="Right" VerticalAlignment="Top" ToolTip="收起聊天面板"/>
+      <Grid Margin="1,0,1,12">
+        <Grid Width="48" Height="48" HorizontalAlignment="Left">
+          <Ellipse Fill="#DDCEF7" Stroke="White" StrokeThickness="2"/>
+          <Image x:Name="ChatAvatar" Width="44" Height="44" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality">
+            <Image.Clip><EllipseGeometry Center="22,22" RadiusX="22" RadiusY="22"/></Image.Clip>
+          </Image>
+          <Path Data="M 0,6 Q 5,5 6,0 Q 7,5 12,6 Q 7,7 6,12 Q 5,7 0,6 Z" Fill="#9667C7" Stroke="White" StrokeThickness="1" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+        </Grid>
+        <StackPanel Margin="60,0,38,0" VerticalAlignment="Center">
+          <TextBlock Text="GPT 娘" FontSize="19" FontWeight="SemiBold" Foreground="#37234F"/>
+          <TextBlock x:Name="ChatGreeting" Text="老大，随时喊我" FontSize="12.5" Foreground="#625073" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+        <Button x:Name="CloseChatPanel" Width="32" Height="32" Padding="0" HorizontalAlignment="Right" Background="#94FFFFFF"
+                AutomationProperties.Name="收起聊天面板" ToolTip="收起聊天面板 (Esc)">
+          <Path Data="M 1,1 L 11,11 M 11,1 L 1,11" Stroke="#68577D" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+        </Button>
       </Grid>
-      <TextBox x:Name="ChatPrompt" Grid.Row="1" Height="77" Margin="0,17,0,8" Padding="10,8" FontSize="13"
-               TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MaxLength="2000"
-               Background="White" BorderBrush="#DACEE9" BorderThickness="1" Foreground="#4E3C61"
-               AutomationProperties.Name="输入新聊天内容" ToolTip="Enter 打开 Codex；Shift+Enter 换行"/>
-      <Grid Grid.Row="2">
-        <TextBlock Text="Enter 继续 · Shift+Enter 换行" FontSize="10.5" Foreground="#9786A5" VerticalAlignment="Center"/>
-        <Button x:Name="ContinueChat" Content="在 Codex 中继续 →" FontSize="12" HorizontalAlignment="Right" ToolTip="打开新聊天并填入内容，随后在 Codex 中发送"/>
+      <Border Grid.Row="1" Style="{StaticResource InputFrame}" Padding="10,8,8,8">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <TextBox x:Name="ChatPrompt" Height="72" Padding="0,2" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                   MaxLength="2000" AutomationProperties.Name="输入新聊天草稿" ToolTip="只填入草稿，在 Codex 里确认发送"/>
+          <TextBlock x:Name="ChatHint" Text="写点什么吧，在 Codex 里确认发送" Foreground="#796F88" FontSize="13"
+                     Margin="3,3,0,0" TextWrapping="Wrap" IsHitTestVisible="False"/>
+          <DockPanel Grid.Row="1" Margin="2,4,0,0">
+            <Button x:Name="ContinueChat" DockPanel.Dock="Right" Padding="12,7" Background="#7046AB" Foreground="White"
+                    ToolTip="打开 Codex 新聊天，不会自动发送" AutomationProperties.Name="在 Codex 中继续" FontSize="12.5">
+              <Button.Template>
+                <ControlTemplate TargetType="Button">
+                  <Border x:Name="Primary" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}" CornerRadius="9">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="打开 Codex" FontWeight="SemiBold"/>
+                      <Path Data="M 1,10 L 10,1 M 2,1 L 10,1 10,9" Stroke="White" StrokeThickness="1.5" StrokeLineJoin="Round" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Primary" Property="Background" Value="#603699"/></Trigger>
+                    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Primary" Property="Background" Value="#502B81"/></Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Primary" Property="BorderBrush" Value="#301351"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Button.Template>
+            </Button>
+            <TextBlock x:Name="ChatKeys" Text="Enter 打开 · Shift+Enter 换行" FontSize="11.5" Foreground="#716580" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+          </DockPanel>
+        </Grid>
+      </Border>
+      <TextBlock x:Name="ChatFeedback" Grid.Row="2" TextWrapping="Wrap" FontSize="12" Foreground="#A63736" Margin="2,5,2,0" MaxHeight="38" AutomationProperties.LiveSetting="Polite">
+        <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
+          <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+        </Style.Triggers></Style></TextBlock.Style>
+      </TextBlock>
+      <Grid Grid.Row="3" Margin="1,11,0,7" Height="34">
+        <DockPanel x:Name="ChatHeading">
+          <Button x:Name="FindChat" DockPanel.Dock="Right" Padding="0" Width="34" Height="32" Margin="6,0,0,0" ToolTip="搜索聊天 (Ctrl+F)" AutomationProperties.Name="搜索聊天">
+            <Path Data="M 12,6 A 6,6 0 1 1 0,6 A 6,6 0 1 1 12,6 M 10.5,10.5 L 15,15" Stroke="#624E80" StrokeThickness="1.7" StrokeEndLineCap="Round"/>
+          </Button>
+          <TextBlock Text="最近聊天" VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold" Foreground="#3E3055"/>
+          <TextBlock x:Name="ChatSummary" TextAlignment="Right" VerticalAlignment="Center" FontSize="11.5" Margin="5,0,0,0" Foreground="#6F5A86" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <Border x:Name="ChatSearchBox" Visibility="Collapsed" Style="{StaticResource InputFrame}" Padding="8,0,2,0">
+          <DockPanel>
+            <Button x:Name="CancelSearch" DockPanel.Dock="Right" Padding="8,3" Content="取消" ToolTip="退出搜索 (Esc)"/>
+            <Grid>
+              <TextBox x:Name="ChatSearch" VerticalContentAlignment="Center" MaxLength="200" AutomationProperties.Name="搜索最近聊天标题"/>
+              <TextBlock x:Name="SearchHint" Text="搜索本机聊天标题" Foreground="#796F88" Margin="3,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+            </Grid>
+          </DockPanel>
+        </Border>
       </Grid>
-      <TextBlock x:Name="ChatFeedback" Grid.Row="3" Margin="0,6,0,0" TextWrapping="Wrap" FontSize="11" Foreground="#A85848"/>
-      <Grid Grid.Row="4" Margin="0,18,0,9">
-        <TextBlock Text="本机聊天" FontSize="13" FontWeight="SemiBold" Foreground="#66507E"/>
-        <TextBlock x:Name="ChatSummary" HorizontalAlignment="Right" FontSize="11" Foreground="#9786A5"/>
-      </Grid>
-      <ScrollViewer x:Name="ChatScroll" Grid.Row="5" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel x:Name="ChatList"/>
-      </ScrollViewer>
-      <TextBlock x:Name="ChatFooter" Grid.Row="6" Text="正在读取聊天…" FontSize="10.5" TextWrapping="Wrap" Foreground="#9786A5" Margin="0,12,0,0"/>
+      <Border Grid.Row="4" CornerRadius="12" Background="White" BorderBrush="#E9E2F2" BorderThickness="1" Padding="4">
+        <Grid>
+          <ScrollViewer x:Name="ChatScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+            <StackPanel x:Name="ChatList"/>
+          </ScrollViewer>
+          <TextBlock x:Name="ChatEmpty" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="15" FontSize="13" Foreground="#746889" Visibility="Collapsed"/>
+        </Grid>
+      </Border>
+      <DockPanel Grid.Row="5" Margin="2,10,2,0">
+        <TextBlock DockPanel.Dock="Right" Text="Esc 收起" FontSize="11.5" Foreground="#766A83" Margin="8,0,0,0"/>
+        <TextBlock x:Name="ChatFooter" Text="正在读取聊天…" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="#766A83"/>
+      </DockPanel>
     </Grid>
   </Border>
-  <Button x:Name="ChatStatus" Visibility="Collapsed" Focusable="False" Padding="12,7" Background="#F4F0FA" ToolTip="点击展开聊天">
+  <Button x:Name="ChatStatus" Visibility="Collapsed" Focusable="False" Padding="9,4" Background="#FBF8FF" BorderBrush="#D4C6EA" AutomationProperties.Name="打开任务面板" ToolTip="点击展开聊天">
     <TextBlock x:Name="ChatStatusText" Text="老大，我正在忙" FontSize="12" Foreground="#6D9277" TextTrimming="CharacterEllipsis" IsHitTestVisible="False"/>
   </Button>
-  <Button x:Name="ChatCompact" Visibility="Collapsed" Focusable="False" Padding="0" Background="#F4F0FA" ToolTip="点击展开聊天">
+  <Button x:Name="ChatCompact" Visibility="Collapsed" Focusable="False" Padding="0" Background="#F7F2FF" BorderBrush="#D4C6EA" AutomationProperties.Name="展开聊天" ToolTip="点击展开聊天">
     <Viewbox MaxWidth="58" MaxHeight="26" Stretch="Uniform" StretchDirection="DownOnly">
     <Canvas Width="58" Height="26" IsHitTestVisible="False">
       <Ellipse x:Name="ChatDot1" Canvas.Left="9" Canvas.Top="10" Width="7" Height="7" Fill="#9B86C1"><Ellipse.RenderTransform><TranslateTransform/></Ellipse.RenderTransform></Ellipse>

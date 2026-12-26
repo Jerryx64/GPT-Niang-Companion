@@ -8,7 +8,7 @@ $tokens=$null;$parseErrors=$null
 $source=[IO.File]::ReadAllText((Join-Path $appDir 'widget.ps1'),[Text.Encoding]::UTF8)
 $ast=[Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$parseErrors)
 if($parseErrors.Count){throw ($parseErrors|Out-String)}
-foreach($name in @('Set-Facing','Reset-Label','Format-ResetTime','Format-ResetDisplay','Get-QuotaWindowLabel','Get-QuotaRows','Set-ResetTimeMode','Restart-SceneTtl','Tick-Scene','Apply-Scene','Update-BubbleTooltip','Update-Quota')){
+foreach($name in @('Set-Facing','Reset-Label','Format-ResetTime','Format-ResetDisplay','Get-QuotaWindowLabel','Get-QuotaRows','Set-ResetTimeMode','Restart-SceneTtl','Tick-Scene','Apply-Scene','Update-BubbleTooltip','Update-Quota','Request-Refresh','Invoke-WidgetRefresh')){
   $definition=$ast.Find({param($node)$node-is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name-eq $name},$true)
   . ([ScriptBlock]::Create($definition.Extent.Text))
 }
@@ -323,6 +323,34 @@ try{
       foreach($scale in @(0.6,1,1.4,2.5)){Save-Preview ('refresh-'+$side+'-'+$rows.Count+'-'+$scale) $scale}
     }
   }
+  $script:settingsMenuUi=@{Refresh=[Windows.Controls.MenuItem]::new()}
+  $script:collapsed=$true;$script:side='right';Set-Facing
+  Invoke-WidgetRefresh
+  Assert-Equal $script:ui.Header.Text '刷新中 · 上次额度' 'Pending refresh must label cached values'
+  Assert-Equal $script:settingsMenuUi.Refresh.Header '正在刷新…' 'Refresh menu must acknowledge clicks'
+  $flag=Join-Path $script:dataDir 'refresh.flag';$first=[IO.File]::ReadAllText($flag)
+  Invoke-WidgetRefresh
+  Assert-Equal ([IO.File]::ReadAllText($flag)) $first 'Repeated clicks must not queue redundant work'
+  Assert-QuotaLayout;Save-Preview 'manual-refresh'
+  $checked=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  Set-Snapshot @{ok=$true;queryOk=$true;checkedAt=$checked;observedAt=$checked;windows=@($week,$short)}
+  Assert-Equal $script:ui.Header.Text '剩余额度' 'Fresh response ends busy state'
+  Assert-Equal $script:refreshRequestedAt 0 'Successful request must re-enable refresh'
+  Assert-Equal $script:ui.ShortLeft.Text '75%' 'Input order must not affect timed window placement'
+  # Keep one parsed snapshot alive. Re-reading the file each time hid this regression.
+  $beforeRows=[GC]::GetTotalMemory($true)
+  for($n=0;$n-lt 512;$n++){$null=Get-QuotaRows}
+  $retained=[GC]::GetTotalMemory($true)-$beforeRows
+  if($retained-gt 8MB){throw "Repeated quota layout retained $retained bytes on an unchanged snapshot"}
+  $script:refreshRequestedAt=$checked-23000
+  Set-Snapshot @{ok=$true;queryOk=$true;checkedAt=$checked-30000;observedAt=$checked-30000;windows=@($week)}
+  Assert-Equal $script:ui.Header.Text '刷新超时，请重试' 'Missing response must allow a retry'
+  $script:workerRestartBlocked=$true;$script:workerRetryAt=$checked+10000
+  Invoke-WidgetRefresh
+  Assert-Equal $script:workerRetryRequested $true 'Manual refresh must respect the worker retry schedule'
+  Assert-Equal $script:ui.Header.Text.StartsWith('已安排') $true 'Worker retry schedule must be visible'
+  Assert-QuotaLayout
+  $script:workerRestartBlocked=$false
   [IO.File]::WriteAllText((Join-Path $script:dataDir 'status.json'),'broken',[Text.UTF8Encoding]::new($false))
   Update-Quota
   Assert-Equal $script:status $null 'Malformed snapshot cannot retain the previous account'

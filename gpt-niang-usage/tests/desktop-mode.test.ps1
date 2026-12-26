@@ -22,8 +22,17 @@ try{
   Save-Settings
   $saved=Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8|ConvertFrom-Json
   foreach($key in $preferences.Keys){if($saved.$key-ne $preferences[$key]){throw "Preference lost during desktop save: $key"}}
-  Write-Output 'PASS: desktop positions and original scale, sound, menu and color preferences persist'
-}finally{if(Test-Path -LiteralPath $settingsFile){Remove-Item -LiteralPath $settingsFile}}
+  $original=[IO.File]::ReadAllText($settingsFile)
+  $reader=[IO.File]::OpenRead($settingsFile)
+  $busy=$false
+  try{Write-WidgetJson $settingsFile @{scale=1}}catch [IO.IOException]{$busy=$true}finally{$reader.Dispose()}
+  if(!$busy -or [IO.File]::ReadAllText($settingsFile)-cne $original -or [IO.File]::Exists("$settingsFile.$PID.tmp")){throw 'Busy write lost the original or left a partial file'}
+  Write-WidgetJson $settingsFile @{scale=1}
+  if([IO.File]::ReadAllText("$settingsFile.bak")-cne $original -or ([IO.File]::ReadAllText($settingsFile)|ConvertFrom-Json).scale-ne 1){throw 'Replacement failed to preserve the backup'}
+  Write-Output 'PASS: desktop settings, file contention and atomic backup'
+}finally{
+  foreach($file in @($settingsFile,"$settingsFile.bak","$settingsFile.$PID.tmp")){if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}}
+}
 # Exercise ownership with real isolated windows; never move or minimize the user's chat.
 $owner=New-Object Windows.Window;$owner.Title='Desktop mode test host';$owner.Width=200;$owner.Height=200
 $pet=New-Object Windows.Window;$pet.Title='Desktop mode test pet';$pet.Width=100;$pet.Height=100

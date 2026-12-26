@@ -133,6 +133,18 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Windows;
 using System.Windows.Media.Animation;
+using System.Windows.Interop;
+public static class GptWidgetMessages {
+  // Resizing and animating layered windows can generate hundreds of irrelevant messages.
+  public static HwndSourceHook Filter(HwndSourceHook dispatch, bool displayChanges) {
+    return delegate(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled) {
+      if(msg==0x21){handled=true;return new IntPtr(3);}
+      if(msg==0x84 || (displayChanges && (msg==0x02E0 || msg==0x007E || msg==0x001A)))
+        return dispatch(hwnd,msg,w,l,ref handled);
+      return IntPtr.Zero;
+    };
+  }
+}
 public sealed class GptBezierEase:EasingFunctionBase {
   public double X1=0.25,Y1=0.1,X2=0.25,Y2=1;
   static double Curve(double t,double a,double b){double u=1-t;return 3*u*u*t*a+3*u*t*t*b+t*t*t;}
@@ -177,6 +189,7 @@ $script:statusStamp=0
 $script:offsetRight=0.0;$script:offsetBottom=0.0;$script:offsetLeft=$null;$script:anchor='right';$script:side='right';$script:scale=1.0;$script:collapsed=$true
 $script:soundOn=$true;$script:soundVolume=0.9;$script:bubbleTapAdvance=$false;$script:hideMenu=$false
 $script:followHost=$true;$script:desktopTopmost=$false;$script:desktopLeft=$null;$script:desktopTop=$null
+$script:roleLiftPx=0;$script:roleLift=0.0
 $script:hostReadiness=New-WidgetReadinessState
 $script:bubbleMode='quota';$script:sceneStartedAt=0;$script:sceneDeadline=0;$script:sceneTimer=$null;$script:sceneRevision=0
 $script:resetTimeMode='countdown';$script:resetPhaseTimer=$null
@@ -207,8 +220,20 @@ try{$settings=Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | Conve
   if($null-ne $settings.desktopTop){$script:desktopTop=[double]$settings.desktopTop}
 }catch{}
 function Write-WidgetJson($file,$value){
-  $temp=$file+'.tmp';[IO.File]::WriteAllText($temp,($value|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
-  if([IO.File]::Exists($file)){[IO.File]::Replace($temp,$file,($file+'.bak'),$true)}else{[IO.File]::Move($temp,$file)}
+  $temp=$file+'.'+$PID+'.tmp'
+  try{
+    [IO.File]::WriteAllText($temp,($value|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
+    if(![IO.File]::Exists($file)){[IO.File]::Move($temp,$file);return}
+    # A reader can briefly block Windows from replacing the previous snapshot.
+    for($attempt=0;;$attempt++){
+      try{[IO.File]::Replace($temp,$file,($file+'.bak'),$true);return}
+      catch [IO.IOException]{
+        $code=$_.Exception.GetBaseException().HResult -band 65535
+        if($attempt-ge 2 -or $code-notin @(32,33,1175)){throw}
+        [Threading.Thread]::Sleep(8)
+      }
+    }
+  }finally{if([IO.File]::Exists($temp)){[IO.File]::Delete($temp)}}
 }
 function Save-Settings {
   $saved=@{layoutVersion=2;right=$script:offsetRight;left=$script:offsetLeft;bottom=$script:offsetBottom;anchor=$script:anchor;side=$script:side;scale=$script:scale;collapsed=$script:collapsed;soundOn=$script:soundOn;soundVolume=$script:soundVolume;bubbleTapAdvance=$script:bubbleTapAdvance;hideMenu=$script:hideMenu;colorMode=$script:colorMode;colorChance=$script:colorChance;colorTextChance=$script:colorTextChance;colorPaused=$script:colorPaused;followHost=$script:followHost;desktopTopmost=$script:desktopTopmost;desktopLeft=$script:desktopLeft;desktopTop=$script:desktopTop}
@@ -218,7 +243,11 @@ function Save-Settings {
 }
 function Get-WidgetPlacementFrame {
   if($script:followHost){return Get-WidgetVisibleFrame}
-  $point=if($null-ne $script:desktopLeft -and $null-ne $script:desktopTop){[Drawing.Point]::new([int]$script:desktopLeft,[int]$script:desktopTop)}else{[Drawing.Point]::new(0,0)}
+  $point=if($null-ne $script:desktopLeft -and $null-ne $script:desktopTop){
+    # The saved canvas origin can be above the work area. Pick the screen by its center.
+    $half=[int]($script:designHeight*$script:displayScale*(Get-WidgetPlacementDpi)/2)
+    [Drawing.Point]::new([int]$script:desktopLeft+$half,[int]$script:desktopTop+$half)
+  }else{[Drawing.Point]::new(0,0)}
   return [Windows.Forms.Screen]::FromPoint($point).WorkingArea
 }
 function Get-WidgetPlacementDpi {
@@ -230,7 +259,7 @@ function Get-WidgetPlacementDpi {
 function Set-WidgetFollowHost([bool]$Follow) {
   if(!$Follow -and $null-eq $script:desktopLeft){
     $frame=[GptWidgetNative]::Frame($script:widgetHandle)
-    $script:desktopLeft=$frame.Left;$script:desktopTop=$frame.Top
+    $script:desktopLeft=$frame.Left;$script:desktopTop=$frame.Top-$script:roleLiftPx
   }
   $script:followHost=$Follow;$script:lastPosition=$null;$script:attachedHost=[IntPtr]::Zero
   if(!$Follow){$script:hostFollower.Detach();Set-WidgetDesktopLayer $script:widgetHandle $script:desktopTopmost}
@@ -276,6 +305,40 @@ function Get-WidgetVisibleFrame {
   $bounds=[GptWidgetHostFollower]::VisibleBoundsAt($frame.Left,$frame.Top,$frame.Right,$frame.Bottom,[int]($x+$width/2),[int]($y+$height/2))
   $frame.Left=$bounds[0];$frame.Top=$bounds[1];$frame.Right=$bounds[2];$frame.Bottom=$bounds[3]
   return $frame
+}
+function Set-WidgetVerticalPlacement($Frame,[int]$Height,[double]$DesiredY) {
+  # Settings use the original canvas origin. Near the top swap the empty bubble space
+  # below the character without moving her head or letting the HWND leave the screen.
+  $factor=$Height/$script:designHeight
+  $pad=[int][Math]::Floor((14+[Windows.Controls.Canvas]::GetTop($script:ui.Girl))*$factor)
+  $bottom=$Frame.Bottom-$Height
+  $logical=[int][Math]::Max($Frame.Top-$pad,[Math]::Min($bottom,$DesiredY))
+  $y=if($logical-lt $Frame.Top){[Math]::Min($bottom,$logical+$pad)}else{$logical}
+  $script:roleLiftPx=$y-$logical
+  $lift=$script:roleLiftPx/$factor
+  if($script:roleLift-ne $lift){
+    $script:roleLift=$lift
+    [Windows.Controls.Canvas]::SetTop($script:ui.Root,14-$lift)
+    if($lift-gt 0){
+      [Windows.Controls.Canvas]::SetTop($script:ui.Bubble,$lift+191)
+      $script:ui.BubbleShape.RenderTransform=[Windows.Media.ScaleTransform]::new(1,-1,0,86)
+      [Windows.Controls.Canvas]::SetTop($script:ui.Tail,$lift+154)
+      [Windows.Controls.Canvas]::SetLeft($script:ui.TailNear,124)
+      [Windows.Controls.Canvas]::SetTop($script:ui.TailNear,$lift+131)
+      [Windows.Controls.Canvas]::SetTop($script:ui.ChatButton,$lift+4)
+      [Windows.Controls.Panel]::SetZIndex($script:ui.Bubble,1)
+    }else{
+      [Windows.Controls.Canvas]::SetTop($script:ui.Bubble,0)
+      $script:ui.BubbleShape.RenderTransform=[Windows.Media.Transform]::Identity
+      [Windows.Controls.Canvas]::SetTop($script:ui.Tail,182)
+      [Windows.Controls.Canvas]::SetLeft($script:ui.TailNear,142)
+      [Windows.Controls.Canvas]::SetTop($script:ui.TailNear,214)
+      [Windows.Controls.Canvas]::SetTop($script:ui.ChatButton,307)
+      [Windows.Controls.Panel]::SetZIndex($script:ui.Bubble,0)
+    }
+    $script:window.UpdateLayout()
+  }
+  return $y
 }
 function Set-WidgetPixelSize([double]$dpi){
   if($script:ui.Girl){Update-WidgetCharacterBitmap $dpi}
@@ -365,18 +428,21 @@ function Read-DisplayRequest {
 }
 function Apply-Scene {
   Set-WidgetSceneLayout
-  if($script:widgetColors){Update-WidgetColorScene}
   $quota=$script:bubbleMode-eq 'quota'
   $script:ui.QuotaText.Visibility=if($quota){[Windows.Visibility]::Visible}else{[Windows.Visibility]::Collapsed}
   $script:ui.QuoteText.Visibility=if($quota){[Windows.Visibility]::Collapsed}else{[Windows.Visibility]::Visible}
   $script:ui.Refresh.Visibility=$script:ui.QuotaText.Visibility;$script:ui.LiveDot.Visibility=[Windows.Visibility]::Collapsed
-  Update-BubbleTooltip
+  if($quota){Update-Quota}
+  else{
+    if($script:widgetColors){Update-WidgetColorScene}
+    Update-BubbleTooltip
+  }
 }
 function Update-BubbleTooltip {
   $copy=if($script:bubbleMode-in @('quote','activity')){$script:ui.QuoteText.Tag}else{
     $parts=@()
     if($script:status.planLabel){$parts+='当前套餐：'+$script:status.planLabel}
-    foreach($row in (Get-QuotaRows)){
+    foreach($row in $script:quotaRows){
       if($script:ui[$row.prefix+'Row'].Visibility-ne [Windows.Visibility]::Collapsed){
         $reset=$script:ui[$row.prefix+'Reset']
         $detail=if($reset.ToolTip){[string]$reset.ToolTip}else{$reset.Text}
@@ -391,8 +457,8 @@ function Update-BubbleTooltip {
     }
     # If an individual cap coexists with both timed windows, the second row
     # shows the shortest timed window consistently; retain all others in the tooltip.
-    $shown=@((Get-QuotaRows)|ForEach-Object{$_.window})
-    foreach($q in @($script:status.windows|Where-Object{$null-ne $_ -and $_ -notin $shown})){
+    foreach($q in $script:status.windows){
+      if(!$q -or $q -in $script:quotaRows.window){continue}
       $label=Get-QuotaWindowLabel $q ''
       $detail=if($q.resetsAt){Format-ResetTime ([long]$q.resetsAt) ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())}else{'未提供重置时间'}
       $parts+=$label+'：已用 '+([double]$q.used).ToString('0.#')+'%，'+$detail
@@ -488,14 +554,29 @@ function Animate-Press([bool]$down) {
 function Request-Refresh([switch]$RetryWorker) {
   if($RetryWorker -and $script:workerRestartBlocked){$script:workerRetryRequested=$true}
   [IO.File]::WriteAllText((Join-Path $script:dataDir 'refresh.flag'),([DateTime]::UtcNow.ToString('o')+' '+[Guid]::NewGuid().ToString('N')))}
+function Invoke-WidgetRefresh {
+  if($script:refreshRequestedAt){return}
+  $requested=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  try{Request-Refresh -RetryWorker}
+  catch{
+    $script:ui.Header.Text='刷新失败，请重试'
+    if($script:settingsMenuUi.Refresh){$script:settingsMenuUi.Refresh.Header='刷新失败，点击重试'}
+    return
+  }
+  $script:refreshRequestedAt=$requested
+  if(!$script:collapsed -and $script:bubbleMode-eq 'quota'){Restart-SceneTtl}
+  Update-Quota
+}
 function Exit-WidgetForSession {
   if($script:followHost){Set-WidgetSupervisorPause -AppDir $script:appDir -HostHandle $script:hostHandle.ToInt64() -HostPid ([GptWidgetNative]::ProcessId($script:hostHandle))}
   else{Write-WidgetSupervisorJson (Join-Path $script:dataDir 'supervisor-pause.json') @{desktop=$true;at=[DateTime]::UtcNow.ToString('o')}}
   $script:window.Close()
 }
 function Set-MenuVisible([bool]$show){
+  $script:widgetHovered=$show
   $show=$show -and !$script:hideMenu
   $script:ui.MenuButton.Opacity=if($show){1}else{0};$script:ui.MenuButton.IsHitTestVisible=$show
+  Update-WidgetChatButtonVisibility
 }
 function Test-GirlAlpha([Windows.Point]$rootPoint){
   $point=$script:ui.Root.TranslatePoint($rootPoint,$script:ui.Girl)
@@ -541,16 +622,21 @@ function Get-QuotaWindowLabel($Window,[string]$Fallback){
   return ([string]$minutes)+' 分钟'
 }
 function Get-QuotaRows {
-  # Reuse two visual rows and keep the original timed-window placement.
-  $windows=@($script:status.windows|Where-Object{$null-ne $_}|Sort-Object minutes)
-  $individual=$windows|Where-Object{$_.kind-eq 'individual'}|Select-Object -First 1
+  # The worker supplies at most two timed windows. Avoid allocating PowerShell pipelines on each repaint.
+  $individual=$short=$week=$timed=$null
+  $other=@()
+  foreach($q in $script:status.windows){
+    if(!$q){continue}
+    if($q.kind-eq 'individual'){$individual=$q;continue}
+    if(!$timed -or $q.minutes-lt $timed.minutes){$timed=$q}
+    if($q.minutes-eq 300){$short=$q}
+    elseif($q.minutes-eq 10080){$week=$q}
+    elseif($other.Count -and $q.minutes-lt $other[0].minutes){$other=@($q)+$other}
+    else{$other+=$q}
+  }
   if($individual){
-    $timed=$windows|Where-Object{$_.kind-ne 'individual'}|Sort-Object minutes|Select-Object -First 1
     return @(@{prefix='Short';window=$individual;label='个人额度'},@{prefix='Week';window=$timed;label=(Get-QuotaWindowLabel $timed '其他额度')})
   }
-  $short=$windows|Where-Object{$_.minutes-eq 300}|Select-Object -First 1
-  $week=$windows|Where-Object{$_.minutes-eq 10080}|Select-Object -First 1
-  $other=@($windows|Where-Object{$_.minutes-notin @(300,10080)})
   $next=0
   if(!$short -and $next-lt $other.Count){$short=$other[$next];$next++}
   if(!$week -and $next-lt $other.Count){$week=$other[$next]}
@@ -559,7 +645,7 @@ function Get-QuotaRows {
 function Set-ResetTimeMode([string]$mode,[long]$nowMilliseconds){
   $script:resetTimeMode=$mode
   $now=[long][Math]::Floor($nowMilliseconds/1000)
-  foreach($row in (Get-QuotaRows)){
+  foreach($row in $script:quotaRows){
     $q=$row.window
     if($q -and $null-ne $q.resetsAt -and [double]$q.resetsAt-gt 0){$script:ui[$row.prefix+'Reset'].Text=Format-ResetDisplay ([long]$q.resetsAt) $now}
   }
@@ -567,11 +653,12 @@ function Set-ResetTimeMode([string]$mode,[long]$nowMilliseconds){
 function Update-Quota {
   $file=Join-Path $script:dataDir 'status.json'
   try{$stamp=[IO.File]::GetLastWriteTimeUtc($file).Ticks
-    if(!(Test-Path -LiteralPath $file)){$script:status=$null;$script:statusStamp=0}
-    elseif($stamp-ne $script:statusStamp){$script:status=Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json;$script:statusStamp=$stamp}
+    if(![IO.File]::Exists($file)){$script:status=$null;$script:statusStamp=0}
+    elseif($stamp-ne $script:statusStamp){$script:status=[IO.File]::ReadAllText($file) | ConvertFrom-Json;$script:statusStamp=$stamp}
   }catch{$script:status=$null;$script:statusStamp=0}
   $now=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-  foreach($row in (Get-QuotaRows)){
+  $script:quotaRows=Get-QuotaRows
+  foreach($row in $script:quotaRows){
     $prefix=$row.prefix;$q=$row.window
     $script:ui[$prefix+'Label'].Text=$row.label
     $script:ui[$prefix+'Row'].Visibility=if(!$q -and $script:status.queryOk-eq $true){[Windows.Visibility]::Collapsed}else{[Windows.Visibility]::Visible}
@@ -610,9 +697,24 @@ function Update-Quota {
     $retryTime=[DateTimeOffset]::FromUnixTimeMilliseconds($script:workerRetryAt).ToLocalTime().ToString('HH:mm:ss')
     $script:ui.Status.Text=if($script:workerRetryRequested){"已安排重试 · $retryTime"}else{"额度服务暂停 · 点击刷新重试"}
   }
-  $script:ui.Status.ToolTip=$script:ui.Status.Text
   $headerState=if(!$script:status){'正在读取'}elseif(!$script:status.ok){'暂无法读取'}elseif($script:status.error -or $age-gt 180){'上次剩余额度'}else{'剩余额度'}
-  $planTitle=([string]$script:status.planLabel).Trim()
+  if($script:refreshRequestedAt){
+    $pending=$false
+    if($script:workerRestartBlocked){$headerState="已安排 $retryTime 重试"}
+    elseif([long]$script:status.checkedAt-ge $script:refreshRequestedAt -and $null-ne $script:status.queryOk){
+      if(!$script:status.queryOk){$headerState=if($script:status.ok){'刷新失败 · 上次额度'}else{'刷新失败，请重试'}}
+    }elseif([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$script:refreshRequestedAt-ge 22000){
+      $headerState='刷新超时，请重试'
+    }else{
+      $pending=$true
+      $headerState=if($script:status.ok){'刷新中 · 上次额度'}else{'正在刷新…'}
+    }
+    if($script:settingsMenuUi.Refresh){
+      $script:settingsMenuUi.Refresh.Header=if($pending){'正在刷新…'}elseif($headerState-eq '剩余额度'){'已更新 · 再次刷新'}else{$headerState}
+    }
+    if(!$pending){$script:refreshRequestedAt=0}
+  }
+  $script:ui.Status.ToolTip=$script:ui.Status.Text
   $script:ui.Header.Text=$headerState
   $script:ui.Header.ToolTip=if($script:status.planLabel){'当前套餐：'+$script:status.planLabel+' · 重置时间按本机时间显示'}else{'重置时间按本机时间显示'}
   Update-BubbleTooltip
@@ -643,7 +745,7 @@ $script:hostFollower.LayoutRequested=[Action]{if(!$script:hostEventTimer.IsEnabl
 $ex=[GptWidgetNative]::GetWindowLongPtr($script:widgetHandle,-20).ToInt64()
 [GptWidgetNative]::SetWindowLongPtr($script:widgetHandle,-20,[IntPtr]($ex-bor 0x08000000-bor 0x80))|Out-Null
 $source=[Windows.Interop.HwndSource]::FromHwnd($script:widgetHandle)
-$script:messageHook=[Windows.Interop.HwndSourceHook]{param($hwnd,$msg,$w,$l,[ref]$handled)
+$script:messageHook=[GptWidgetMessages]::Filter([Windows.Interop.HwndSourceHook]{param($hwnd,$msg,$w,$l,[ref]$handled)
   if($msg-eq 0x02E0 -or $msg-eq 0x007E -or $msg-eq 0x001A){
     $script:lastPosition=$null
     if($script:hostEventTimer -and !$script:hostEventTimer.IsEnabled){$script:hostEventTimer.Start()}
@@ -654,8 +756,8 @@ $script:messageHook=[Windows.Interop.HwndSourceHook]{param($hwnd,$msg,$w,$l,[ref
     $point=$script:ui.Root.PointFromScreen([Windows.Point]::new($x,$y))
     if(!(Test-WidgetHit $point)){$handled.Value=$true;return [IntPtr](-1)}
   }
-  if($msg-eq 0x21){$handled.Value=$true;return [IntPtr]3};return [IntPtr]::Zero
-}
+  return [IntPtr]::Zero
+},$true)
 $source.AddHook($script:messageHook)
 Initialize-WidgetUpdater
 # Let the usual WPF mouse and keyboard routes request the menu on first use.
@@ -664,15 +766,15 @@ $script:window.Add_ContextMenuOpening({param($sender,$event)
   if(!$script:context){Open-WidgetMenu;$event.Handled=$true}
 })
 $script:ui.ChatButton.Add_Click({Open-WidgetChatPanel})
-$script:ui.Refresh.Add_Click({param($sender,$event)Request-Refresh -RetryWorker;Restart-SceneTtl;$script:ui.Status.Text='正在刷新额度…';$event.Handled=$true})
+$script:ui.Refresh.Add_Click({param($sender,$event)$event.Handled=$true;Invoke-WidgetRefresh})
 $script:ui.MenuButton.Add_Click({Open-WidgetMenu})
 $script:menuTimer=New-Object Windows.Threading.DispatcherTimer
 $script:menuTimer.Interval=[TimeSpan]::FromMilliseconds(180)
 $script:menuTimer.Add_Tick({
   $script:menuTimer.Stop()
-  if(!$script:ui.Girl.IsMouseOver -and !$script:ui.MenuButton.IsMouseOver -and !$script:context.IsOpen){Set-MenuVisible $false}
+  if(!$script:ui.Girl.IsMouseOver -and !$script:ui.MenuButton.IsMouseOver -and !$script:ui.ChatButton.IsMouseOver -and !$script:context.IsOpen){Set-MenuVisible $false}
 })
-foreach($control in @($script:ui.Girl,$script:ui.MenuButton)){
+foreach($control in @($script:ui.Girl,$script:ui.MenuButton,$script:ui.ChatButton)){
   $control.Add_MouseEnter({$script:menuTimer.Stop();Set-MenuVisible $true})
   $control.Add_MouseLeave({$script:menuTimer.Start()})
 }
@@ -681,7 +783,7 @@ $pressDown={param($sender,$event)
   $script:hostFollower.Suspend()
   $cursor=New-Object GptWidgetNative+Point;[GptWidgetNative]::GetCursorPos([ref]$cursor)|Out-Null
   $rect=New-Object GptWidgetNative+Rect;[GptWidgetNative]::GetWindowRect($script:widgetHandle,[ref]$rect)|Out-Null
-  $script:drag=@{x=$cursor.X;y=$cursor.Y;left=$rect.Left;top=$rect.Top;moved=$false;control=$sender}
+  $script:drag=@{x=$cursor.X;y=$cursor.Y;left=$rect.Left;top=$rect.Top-$script:roleLiftPx;moved=$false;control=$sender}
   $sender.CaptureMouse()|Out-Null;Animate-Press $true;Play-WidgetPressSound;$event.Handled=$true
 }
 $pressMove={param($sender,$event)
@@ -698,13 +800,13 @@ $pressMove={param($sender,$event)
   $null=Set-WidgetPixelSize $dpi
   $w=[int]($script:designWidth*$script:displayScale*$dpi);$h=[int]($script:designHeight*$script:displayScale*$dpi)
   $x=[int][Math]::Max($frame.Left,[Math]::Min($frame.Right-$w,$script:drag.left+$dx))
-  $y=[int][Math]::Max($frame.Top,[Math]::Min($frame.Bottom-$h,$script:drag.top+$dy))
+  $y=Set-WidgetVerticalPlacement $frame $h ($script:drag.top+$dy)
   [GptWidgetNative]::SetWindowPos($script:widgetHandle,[IntPtr]::Zero,$x,$y,0,0,0x15)|Out-Null
   $script:lastPosition=$null
   if($script:followHost){
-    $script:offsetRight=($frame.Right-$x-$w)/$dpi;$script:offsetBottom=($frame.Bottom-$y-$h)/$dpi
+    $script:offsetRight=($frame.Right-$x-$w)/$dpi;$script:offsetBottom=($frame.Bottom-$y-$h+$script:roleLiftPx)/$dpi
     $script:offsetLeft=($x-$frame.Left)/$dpi;$script:anchor='free'
-  }else{$script:desktopLeft=$x;$script:desktopTop=$y}
+  }else{$script:desktopLeft=$x;$script:desktopTop=$y-$script:roleLiftPx}
   $script:side=if($x+$w/2-lt ($frame.Left+$frame.Right)/2){'left'}else{'right'};Set-Facing
 }
 $pressUp={param($sender,$event)
@@ -782,12 +884,13 @@ function Ensure-QuotaWorker([long]$now){
 }
 function Stop-WidgetRuntime {
   if($script:runtimeClosed){return};$script:runtimeClosed=$true
+  Sync-WidgetRoleIdle
   if($script:peekDrag){Complete-WidgetPeekDrag $false}
   try{if($script:chatPanel){$script:chatPanel.Close()}}catch{}
   Stop-WidgetPeekTransition
   try{if($script:peekWindow){$script:peekWindow.Close()}}catch{}
   try{if($script:hostFollower){$script:hostFollower.Dispose()}}catch{}
-  foreach($timer in @($script:timer,$script:hostEventTimer,$script:menuTimer,$script:sceneTimer,$script:resetPhaseTimer,$script:closeTimer)){try{if($timer){$timer.Stop()}}catch{}}
+  foreach($timer in @($script:timer,$script:hostEventTimer,$script:peekDelayTimer,$script:menuTimer,$script:sceneTimer,$script:resetPhaseTimer,$script:closeTimer)){try{if($timer){$timer.Stop()}}catch{}}
   try{Stop-WidgetAudio}catch{}
   foreach($hook in $script:eventHooks){try{if($hook-ne [IntPtr]::Zero){[GptWidgetNative]::UnhookWinEvent($hook)|Out-Null}}catch{}}
   if($script:worker){try{if(!$script:worker.HasExited){$script:worker.Kill()}}catch{}; $script:worker.Dispose();$script:worker=$null}
@@ -818,21 +921,18 @@ function Tick-Widget {
   if($script:hostHandle-eq [IntPtr]::Zero -and $now-$script:lastHostProbe-gt 1000){$script:hostHandle=[GptWidgetNative]::FindCodex();$script:lastHostProbe=$now}
   [GptWidgetNative]::ObservedHost=$script:hostHandle
   $hostVisible=$script:hostHandle-ne [IntPtr]::Zero -and [GptWidgetZOrderNative]::VisibleSurface($script:hostHandle) -and ![GptWidgetNative]::IsIconic($script:hostHandle)
-  $hostReady=Test-WidgetHostReady $script:hostReadiness $script:hostHandle $now
+  $hostReady=$hostVisible -and (Test-WidgetHostReady $script:hostReadiness $script:hostHandle $now)
   if(!$script:followHost -and !$script:hostReadiness.desktopStarted -and ($script:hostHandle-eq [IntPtr]::Zero -or ($hostVisible -and $hostReady))){$script:hostReadiness.desktopStarted=$true}
   $visible=if($script:followHost){$hostVisible -and $hostReady}else{$script:hostReadiness.desktopStarted}
-  $placementFrame=if($visible){Get-WidgetPlacementFrame}else{$null}
-  $placementDpi=if($visible){Get-WidgetPlacementDpi}else{1}
-  $visible=$visible -and (Test-WidgetPlacementFrame $placementFrame $placementDpi)
-  $roleMode=Resolve-WidgetRoleMode $now ($script:foregroundHost-ne [IntPtr]::Zero) $script:foregroundOwn ($script:hostHandle-ne [IntPtr]::Zero) ($script:context.IsOpen -or [bool]$script:drag -or [bool]$script:peekDrag)
-  if($roleMode-notin @('full','legacy')){
-    if($script:window.IsVisible){Save-WidgetFullRoleBounds}
-    $visible=$false
-    $script:hostFollower.Suspend()
-    if($script:chatPanel -and $script:chatPanel.Owner){$script:chatPanel.Owner=$null}
+  # A minimized host can delay showing the widget but cannot change desktop coordinates.
+  $canPlace=!$script:followHost -or $hostVisible
+  if($canPlace){
+    $placementFrame=Get-WidgetPlacementFrame;$placementDpi=Get-WidgetPlacementDpi
+    $canPlace=Test-WidgetPlacementFrame $placementFrame $placementDpi
   }
-  if($roleMode-ne 'full'){Set-WidgetPeekMode $roleMode}
-  if($visible){
+  $visible=$visible -and $canPlace
+  $roleMode=Resolve-WidgetRoleMode $now ($script:foregroundHost-ne [IntPtr]::Zero) $script:foregroundOwn ($script:hostHandle-ne [IntPtr]::Zero) ($script:context.IsOpen -or [bool]$script:drag -or [bool]$script:peekDrag)
+  if($canPlace){
     if($script:attachedHost-ne $script:hostHandle){
       $script:attachedHost=$script:hostHandle;$script:lastPosition=$null
     }
@@ -855,31 +955,48 @@ function Tick-Widget {
       }else{$x=[int]($frame.Right-$w-$script:offsetRight*$dpi)}
       $x=[int][Math]::Max($frame.Left,[Math]::Min($frame.Right-$w,$x))
       $desiredY=if($script:followHost){$frame.Bottom-$h-$script:offsetBottom*$dpi}else{$script:desktopTop}
-      $y=[int][Math]::Max($frame.Top,[Math]::Min($frame.Bottom-$h,$desiredY))
-      $position="$($script:hostHandle):$x,$y,$w,$h"
+      $y=Set-WidgetVerticalPlacement $frame $h $desiredY
+      $position="$($script:hostHandle):$x,$y,$w,$h,$script:roleLiftPx"
       if($position-ne $script:lastPosition){
+        Save-WidgetFullRoleBounds $x $y $w $h
         [GptWidgetNative]::SetWindowPos($script:widgetHandle,[IntPtr]::Zero,$x,$y,0,0,0x15)|Out-Null
         $script:lastPosition=$position
         if($script:context.IsOpen){Set-WidgetMenuBounds;Position-WidgetMenuToHost}
         Position-WidgetChatPanel
       }
-      if($script:followHost){$nativeFrame=[GptWidgetNative]::Frame($script:hostHandle);$script:hostFollower.Configure($script:hostHandle,$nativeFrame.Left,$nativeFrame.Top,$nativeFrame.Right,$nativeFrame.Bottom,$w,$h,[int]($script:offsetLeft*$dpi),[int]($script:offsetRight*$dpi),[int]($script:offsetBottom*$dpi),$script:anchor,$true)}
+      if($visible -and $script:followHost -and $roleMode-in @('full','legacy')){$nativeFrame=[GptWidgetNative]::Frame($script:hostHandle);$script:hostFollower.Configure($script:hostHandle,$nativeFrame.Left,$nativeFrame.Top,$nativeFrame.Right,$nativeFrame.Bottom,$w,$h,[int]($script:offsetLeft*$dpi),[int]($script:offsetRight*$dpi),[int]($script:offsetBottom*$dpi-$script:roleLiftPx),$script:anchor,$true)}
     }
+  }
+  if($roleMode-notin @('full','legacy')){
+    if(!$visible -and $script:window.IsVisible){Save-WidgetFullRoleBounds}
+    $visible=$false
+    $script:hostFollower.Suspend()
+    if($script:chatPanel -and $script:chatPanel.Owner){$script:chatPanel.Owner=$null}
+  }
+  if($roleMode-ne 'full'){Set-WidgetPeekMode $roleMode}
+  if($visible){
     if($script:followHost){$layer=Set-WidgetAboveHost $script:widgetHandle $script:hostHandle}
     else{Set-WidgetDesktopLayer $script:widgetHandle $script:desktopTopmost}
-    if($showWidget){$script:window.Show();$script:lastPosition=$null;Request-Refresh}
+    # The worker already queries at startup and when a visible snapshot is due.
+    if($showWidget){
+      if($roleMode-eq 'full' -and $script:peekWindow.IsVisible){$script:ui.Root.Visibility='Hidden'}
+      $script:window.Show();$script:lastPosition=$null
+    }
   }elseif($script:window.IsVisible){
-    if($script:chatPanel -and !$script:chatCollapseOnBlur){Set-WidgetChatMode 'hidden'}
+    if($script:chatPanel -and $script:chatPanel.Owner){$script:chatPanel.Owner=$null}
+    Set-MenuVisible $false
     $script:hostFollower.Suspend()
     if($script:context){$script:context.IsOpen=$false}
     # Also return any owned quote editor to the normal band before hiding the overlay.
     [GptWidgetNative]::SetWindowPos($script:widgetHandle,[IntPtr](-2),0,0,0,0,0x13)|Out-Null
     $script:window.Hide()
   }
-  if($visible){Save-WidgetFullRoleBounds;if($roleMode-eq 'full'){Set-WidgetPeekMode 'full'}}
+  if($visible -and $roleMode-eq 'full'){Set-WidgetPeekMode 'full'}
+  Sync-WidgetRoleIdle
   if($now-$script:lastPresence-ge 1000){
     Write-WidgetJson (Join-Path $script:dataDir 'presence.json') @{visible=[bool]$visible;at=$now;host=$script:hostHandle.ToInt64();widget=$script:widgetHandle.ToInt64();pid=$PID;followHost=$script:followHost;memory=@{collections=[GptWidgetMemory]::Collections;beforeBytes=[GptWidgetMemory]::BeforeBytes;afterBytes=[GptWidgetMemory]::AfterBytes};follow=@{ready=$script:hostFollower.Ready;events=$script:hostFollower.MovementEvents;mode='native-immediate';animationPaddingDip=14};scene=@{open=!$script:collapsed;mode=$script:bubbleMode;resetTimeMode=$script:resetTimeMode;startedAt=$script:sceneStartedAt;closesAt=$script:sceneDeadline;shortReset=$script:ui.ShortReset.Text;weekReset=$script:ui.WeekReset.Text};chat=@{mode=$script:chatState.mode;hasTasks=$script:chatHasTasks;primary=$script:chatPrimary;visible=[bool]($script:chatPanel -and $script:chatPanel.IsVisible);dotsAnimated=[bool]$script:chatDotsAnimated};role=@{mode=$roleMode;sizePx=140;side=$script:rolePeekSide;visible=[bool]($script:peekWindow -and $script:peekWindow.IsVisible);handle=$(if($script:peekHandle){$script:peekHandle.ToInt64()}else{0})}}
-    Update-Quota;Update-WidgetChats;$script:lastPresence=$now
+    if($script:refreshRequestedAt -or (!$script:collapsed -and $script:bubbleMode-eq 'quota')){Update-Quota}
+    Update-WidgetChats;$script:lastPresence=$now
     Read-DisplayRequest
   }
   Tick-WidgetChatBehavior $now
@@ -897,7 +1014,10 @@ $script:winEventCallback=[GptWidgetNative]::FilterLifecycle([GptWidgetNative+Win
 })
 $script:hostEventTimer=New-Object Windows.Threading.DispatcherTimer
 $script:hostEventTimer.Interval=[TimeSpan]::FromMilliseconds(33)
-$script:hostEventTimer.Add_Tick({$script:hostEventTimer.Stop();try{Tick-Widget}catch{[IO.File]::WriteAllText((Join-Path $script:dataDir 'display-error.txt'),$_.Exception.Message,[Text.UTF8Encoding]::new($false))}})
+function Invoke-WidgetTimerTick {
+  try{Tick-Widget}catch{[IO.File]::WriteAllText((Join-Path $script:dataDir 'display-error.txt'),$_.Exception.Message,[Text.UTF8Encoding]::new($false))}
+}
+$script:hostEventTimer.Add_Tick({$script:hostEventTimer.Stop();Invoke-WidgetTimerTick})
 $script:eventHooks=@(
   [GptWidgetNative]::Hook(3,3,$script:winEventCallback),
   [GptWidgetNative]::Hook(16,23,$script:winEventCallback),
@@ -905,7 +1025,7 @@ $script:eventHooks=@(
 )
 $script:timer=New-Object Windows.Threading.DispatcherTimer
 $script:timer.Interval=[TimeSpan]::FromMilliseconds(1000)
-$script:timer.Add_Tick({try{Tick-Widget}catch{[IO.File]::WriteAllText((Join-Path $script:dataDir 'display-error.txt'),$_.Exception.Message)}})
+$script:timer.Add_Tick({Invoke-WidgetTimerTick})
 $script:window.Add_Closed({
   Stop-WidgetRuntime
   [Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()

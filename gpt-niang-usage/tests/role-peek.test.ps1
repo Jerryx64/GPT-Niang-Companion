@@ -6,6 +6,9 @@ $script:appDir=Split-Path $TestRoot -Parent
 function Assert-Equal($Actual,$Expected,[string]$Message){if($Actual-ne $Expected){throw "$Message : expected '$Expected', got '$Actual'"}}
 function Assert-Role([string]$Expected,[long]$Now,[bool]$HostFocus=$false,[bool]$OwnFocus=$false,[bool]$HostExists=$true,[bool]$Interacting=$false){Assert-Equal (Resolve-WidgetRoleMode $Now $HostFocus $OwnFocus $HostExists $Interacting) $Expected "Role at $Now"}
 
+Assert-Equal $script:rolePeekDock $true 'Docking defaults to enabled'
+Read-WidgetRoleSettings ([pscustomobject]@{rolePeekDock='false'})
+Assert-Equal $script:rolePeekDock $true 'Non-boolean dock values must not override the default'
 # A quick app switch cancels the first deadline rather than reusing it later.
 Assert-Role full 1000 $true
 Assert-Role waiting 2000
@@ -47,13 +50,15 @@ $script:rolePeekEnabled=$true
 Assert-Role full 12000 $true
 
 # Only typed booleans, bounded durations and supported sides replace defaults.
-Read-WidgetRoleSettings ([PSCustomObject]@{rolePeekEnabled=$false;rolePeekDelaySeconds=8;rolePeekSide='left'})
+Read-WidgetRoleSettings ([PSCustomObject]@{rolePeekEnabled=$false;rolePeekDelaySeconds=8;rolePeekSide='left';rolePeekDock=$false;roleIdleEnabled=$false})
 $saved=Get-WidgetRoleSettings
 Initialize-WidgetRoleBehavior
 Read-WidgetRoleSettings ($saved|ConvertTo-Json|ConvertFrom-Json)
 Assert-Equal $script:rolePeekEnabled $false 'Enabled preference survives JSON roundtrip'
 Assert-Equal $script:rolePeekDelaySeconds 8 'Delay survives JSON roundtrip'
 Assert-Equal $script:rolePeekSide 'left' 'Side survives JSON roundtrip'
+Assert-Equal $script:rolePeekDock $false 'Free positioning survives JSON roundtrip'
+Assert-Equal $script:roleIdleEnabled $false 'Idle motion switch survives JSON roundtrip'
 foreach($invalid in @('NaN','Infinity','-Infinity','invalid',-1,61)){
   Initialize-WidgetRoleBehavior
   Read-WidgetRoleSettings ([PSCustomObject]@{rolePeekDelaySeconds=$invalid})
@@ -82,11 +87,18 @@ public static class GptWidgetNative {
  public static IntPtr SetWindowLongPtr(IntPtr hwnd,int index,IntPtr value){ExtendedStyle=value.ToInt64();return IntPtr.Zero;}
 }
 '@
+$widget=[IO.File]::ReadAllText((Join-Path $script:appDir 'widget.ps1'))
+$ast=[Management.Automation.Language.Parser]::ParseInput($widget,[ref]$null,[ref]$null)
+$filter=$ast.Find({param($node)$node-is [Management.Automation.Language.CommandAst] -and $node.GetCommandName()-eq 'Add-Type' -and $node.Extent.Text.Contains('class GptWidgetMessages')},$true)
+. ([scriptblock]::Create($filter.Extent.Text))
 $script:chatClicks=0;$script:menuClicks=0;$script:runtimeClosed=$false
 function Open-WidgetChatPanel {$script:chatClicks++}
 function Open-WidgetMenu {$script:menuClicks++}
 try{
   Initialize-WidgetPeekWindow
+  $handled=$false
+  $reply=$script:peekMessageHook.Invoke($script:peekHandle,0x21,[IntPtr]::Zero,[IntPtr]::Zero,[ref]$handled)
+  Assert-Equal ($handled -and $reply.ToInt32()-eq 3) $true 'Mouse activation must be refused without running a PowerShell input handler'
   # EnsureHandle may round a DIP to the nearest physical pixel at monitor DPI.
   # Set-WidgetPeekMode later enforces the exact 140 physical pixel HWND frame.
   Assert-Equal ([Math]::Abs($script:peekWindow.Width-140)-lt 1) $true 'Initial width requests the approved size'
