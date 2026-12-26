@@ -9,8 +9,15 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 20
+    outputs:
+      macos: ${{ steps.scope.outputs.macos }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check for macOS or shared changes
+        id: scope
+        run: python scripts/macos_check.py
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -30,6 +37,8 @@ jobs:
       - name: Verify Windows packaging
         run: python scripts/build-release.py
   macos:
+    needs: windows
+    if: ${{ !cancelled() && needs.windows.outputs.macos != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
